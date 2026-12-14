@@ -58,18 +58,19 @@ function project() {
   const common = git("rev-parse", "--path-format=absolute", "--git-common-dir");
   return common ? path.basename(common.replace(/\/\.git$/, "")) : null;
 }
+// The description from SKILL.md frontmatter, including folded (>, |) and quoted forms.
+function readDesc(text) {
+  const m = text.match(/^description:[ \t]*(.*(?:\n[ \t]+.*)*)$/m);
+  let desc = m ? m[1].replace(/\n[ \t]+/g, " ").replace(/^[>|][-+]?\s*/, "").trim() : "";
+  if (/^".*"$/.test(desc)) { try { desc = JSON.parse(desc); } catch {} }
+  else if (/^'.*'$/.test(desc)) desc = desc.slice(1, -1).replace(/''/g, "'");
+  return desc || "(no description)";
+}
 function library() {
   if (!fs.existsSync(LIB)) return [];
   return fs.readdirSync(LIB, { withFileTypes: true })
     .filter((d) => d.isDirectory() && fs.existsSync(path.join(LIB, d.name, "SKILL.md")))
-    .map((d) => {
-      const text = fs.readFileSync(path.join(LIB, d.name, "SKILL.md"), "utf8");
-      const m = text.match(/^description:[ \t]*(.*(?:\n[ \t]+.*)*)$/m);
-      let desc = m ? m[1].replace(/\n[ \t]+/g, " ").replace(/^[>|]-?\s*/, "").trim() : "";
-      if (/^".*"$/.test(desc)) { try { desc = JSON.parse(desc); } catch {} }
-      else if (/^'.*'$/.test(desc)) desc = desc.slice(1, -1).replace(/''/g, "'");
-      return { name: d.name, desc: desc || "(no description)" };
-    })
+    .map((d) => ({ name: d.name, desc: readDesc(fs.readFileSync(path.join(LIB, d.name, "SKILL.md"), "utf8")) }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 function selected() {
@@ -275,7 +276,164 @@ async function chooseForProject(proj) {
   }
 }
 
+// ---------- creating skills ----------
+const AGENTS = [
+  { cmd: "claude", label: "Claude Code" },
+  { cmd: "codex", label: "Codex" },
+  { cmd: "gemini", label: "Gemini CLI" },
+];
+const installed = (cmd) => spawnSync("sh", ["-c", `command -v ${cmd}`], { stdio: "ignore" }).status === 0;
+const skillNames = () => new Set(library().map((t) => t.name));
+
 async function createSkill(proj) {
+  const agents = AGENTS.filter((a) => installed(a.cmd));
+  const v = await choose("How do you want to create it?", [
+    { icon: "✦", label: "With an AI agent", value: "agent",
+      hint: agents.length ? `${agents.map((a) => a.label).join(" or ")}: describe it, or give a link` : "no agent CLI found" },
+    { icon: "⇣", label: "Import from GitHub", value: "import", hint: "copy skills that already exist in a repo" },
+    { icon: "✎", label: "Blank template", value: "blank", hint: "write it yourself" },
+    { icon: "←", label: "Back", value: "back" },
+  ]);
+  if (v === "agent") return createWithAgent(proj, agents);
+  if (v === "import") return importFromGitHub(proj, agents);
+  if (v === "blank") return createBlank(proj);
+}
+
+// After skills appear in the library: check them, save history, offer to use them here.
+async function welcome(names, proj, how) {
+  if (!names.length) { out.write(`${RAIL}  ${ink.dim("No new skill was added to the library.")}\n`); return; }
+  for (const n of names) {
+    const t = library().find((s) => s.name === n);
+    const problems = [];
+    if (!/^my-/.test(n)) problems.push("name does not start with my-");
+    if (!t || t.desc === "(no description)") problems.push("no description");
+    const head = fs.readFileSync(path.join(LIB, n, "SKILL.md"), "utf8").match(/^name:\s*(.*)$/m);
+    if (!head || head[1].trim().replace(/^["']|["']$/g, "") !== n) problems.push("name: in SKILL.md differs from the folder");
+    out.write(`${ink.ok("✔")}  ${bold("New skill")} ${ink.accent2(n)}\n`);
+    if (t) wrap(t.desc, Math.min(COLS() - 8, 76), 3).forEach((l) => out.write(`${RAIL}  ${ink.soft(l)}\n`));
+    problems.forEach((p) => out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft(p)} ${ink.dim("· fix it in Manage my library")}\n`));
+  }
+  saveHistory(`${names.join(", ")}: ${how}`);
+  if (proj && (await confirm(`Use ${names.length > 1 ? "them" : names[0]} in ${proj} now?`))) {
+    run(["add", ...names]);
+    out.write(`${ink.ok("✔")}  ${ink.soft(`Active in ${proj}`)} ${ink.dim("· start a new agent session to load it")}\n`);
+  }
+}
+
+async function createWithAgent(proj, agents, request = null) {
+  if (!agents.length) {
+    out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft("No agent CLI found (claude, codex or gemini). Install one, or use Blank template.")}\n`);
+    return;
+  }
+  let agent = agents[0];
+  if (agents.length > 1) {
+    const c = await choose("Which agent?", [...agents.map((a) => ({ icon: "›", label: a.label, value: a.cmd })), { icon: "←", label: "Back", value: "back" }]);
+    if (c === null || c === "back") return;
+    agent = agents.find((a) => a.cmd === c);
+  }
+  if (request === null) {
+    out.write(`${RAIL}\n`);
+    request = await ask("What skill do you want?", { hint: "describe it, or paste a GitHub/web link · enter to explain inside the agent" });
+  }
+  const prompt = [
+    `Create a new skill in this library (${LIB}).`,
+    `First read my-skill-writer/SKILL.md and follow it.`,
+    "",
+    request ? `What I want: ${request}` : "Ask me what skill I want.",
+  ].join("\n");
+  out.write(`\n${ink.accent("✦")}  ${bold(`Opening ${agent.label}`)} ${ink.dim("in ~/agent-skills")}\n`);
+  out.write(`${RAIL}  ${ink.dim("Talk to it like normal. When the skill is written, exit the agent")} ${ink.dim(agent.cmd === "claude" ? "(/exit, or Ctrl+C twice)" : "(/quit, or Ctrl+C)")}\n`);
+  out.write(`${RAIL}  ${ink.dim("to come back here; new skills are checked and saved.")}\n\n`);
+  const before = skillNames();
+  spawnSync(agent.cmd, [prompt], { cwd: LIB, stdio: "inherit" });
+  const created = [...skillNames()].filter((n) => !before.has(n));
+  out.write(`\n${ink.accent("✦")}  ${bold(`Back from ${agent.label}`)}\n`);
+  const changed = spawnSync("git", ["-C", LIB, "status", "--porcelain"], { encoding: "utf8" }).stdout
+    .split("\n").filter(Boolean).map((l) => l.slice(3).split("/")[0]).filter((d) => d && !created.includes(d) && skillNames().has(d));
+  if ([...new Set(changed)].length) out.write(`${RAIL}  ${ink.dim(`Also changed: ${[...new Set(changed)].join(", ")}`)}\n`);
+  await welcome(created, proj, `written with ${agent.label}`);
+}
+
+function parseGitHub(link) {
+  const m = link.trim().match(/^(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:\/(?:tree|blob)\/([^/]+)(?:\/(.*?))?)?\/?$/);
+  if (!m) return null;
+  return { owner: m[1], repo: m[2], branch: m[3] || null, sub: (m[4] || "").replace(/\/SKILL\.md$/, "") };
+}
+
+function findSkills(root) {
+  const found = [];
+  const walk = (dir, depth) => {
+    if (depth > 6) return;
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.name === ".git" || e.name === "node_modules") continue;
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p, depth + 1);
+      else if (e.name === "SKILL.md") found.push(dir);
+    }
+  };
+  walk(root, 0);
+  return found.map((dir) => {
+    const text = fs.readFileSync(path.join(dir, "SKILL.md"), "utf8");
+    const name = ((text.match(/^name:\s*(.*)$/m) || [])[1] || path.basename(dir)).trim().replace(/^["']|["']$/g, "");
+    const desc = readDesc(text);
+    const files = fs.readdirSync(dir, { recursive: true }).filter((f) => !String(f).startsWith(".") && fs.statSync(path.join(dir, f)).isFile());
+    const scripts = files.filter((f) => /\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl|ps1|exe|bin)$/i.test(f) || /(^|\/)scripts\//.test(f));
+    return { dir, name, desc: `${desc}${scripts.length ? `  [${scripts.length} script${scripts.length > 1 ? "s" : ""}]` : ""}`, scripts };
+  });
+}
+
+async function importFromGitHub(proj, agents) {
+  out.write(`${RAIL}\n`);
+  const link = await ask("GitHub link", { hint: "a repo, or a folder in it: github.com/owner/repo/tree/main/skills/x",
+    check: (a) => (parseGitHub(a) ? null : "That does not look like a GitHub link, e.g. https://github.com/owner/repo") });
+  const gh = parseGitHub(link);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "skills-import-"));
+  try {
+    out.write(`${RAIL}  ${ink.dim(`Downloading ${gh.owner}/${gh.repo}…`)}\n`);
+    const args = ["clone", "--depth", "1", "--quiet", ...(gh.branch ? ["--branch", gh.branch] : []), `https://github.com/${gh.owner}/${gh.repo}.git`, path.join(tmp, "repo")];
+    const r = spawnSync("git", args, { encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+    if (r.status !== 0) {
+      out.write(`${RAIL}  ${ink.bad("✖")} ${ink.soft("Could not download it (private, misspelled, or no network).")}\n`);
+      return;
+    }
+    const root = path.join(tmp, "repo", gh.sub);
+    const found = fs.existsSync(root) ? findSkills(root) : [];
+    if (!found.length) {
+      out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft("No SKILL.md in it, so there is nothing to copy as it is.")}\n`);
+      if (agents.length && (await confirm("Ask an AI agent to turn it into a skill instead?"))) {
+        return createWithAgent(proj, agents, `Make a skill from ${link}. Read the repository first.`);
+      }
+      return;
+    }
+    const chosen = await pick(`Which skills from ${gh.owner}/${gh.repo}?`, found.map((f, i) => ({ ...f, name: f.name, key: i })), found.length === 1 ? [found[0].name] : []);
+    if (!chosen || !chosen.length) return;
+    const commit = spawnSync("git", ["-C", path.join(tmp, "repo"), "rev-parse", "--short", "HEAD"], { encoding: "utf8" }).stdout.trim();
+    const added = [];
+    for (const n of chosen) {
+      const f = found.find((x) => x.name === n);
+      let target = NAME_OK.test(n) ? n : n.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      if (fs.existsSync(path.join(LIB, target))) {
+        out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft(`${target} already exists in your library.`)}\n`);
+        target = await ask(`New name for ${n}`, { initial: `${target}-2`, hint: "or keep typing; enter to confirm",
+          check: (a) => (!NAME_OK.test(a) ? "Lowercase letters, digits and hyphens only." : fs.existsSync(path.join(LIB, a)) ? `${a} already exists.` : null) });
+      }
+      fs.cpSync(f.dir, path.join(LIB, target), { recursive: true, filter: (s) => !s.split(path.sep).includes(".git") });
+      if (target !== n) setFrontmatter(path.join(LIB, target, "SKILL.md"), "name", target);
+      fs.writeFileSync(path.join(LIB, target, "SOURCE.md"),
+        `Imported from https://github.com/${gh.owner}/${gh.repo}${gh.sub ? `/tree/${gh.branch || "HEAD"}/${path.relative(path.join(tmp, "repo"), f.dir)}` : ""} at commit ${commit} on ${new Date().toISOString().slice(0, 10)}.\n`);
+      if (f.scripts.length) {
+        out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft(`${target} contains scripts an agent may run: ${f.scripts.slice(0, 4).join(", ")}${f.scripts.length > 4 ? "…" : ""}`)}\n`);
+        out.write(`${RAIL}    ${ink.dim("Read them before using it (Manage my library → Show in Finder).")}\n`);
+      }
+      added.push(target);
+    }
+    await welcome(added, proj, `imported from ${gh.owner}/${gh.repo}@${commit}`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+async function createBlank(proj) {
   out.write(`${RAIL}  ${ink.dim("A skill is a folder with a SKILL.md. Start the name with")} ${ink.accent2("my-")} ${ink.dim("so it never clashes with a team's skill.")}\n${RAIL}\n`);
   const name = await ask("Skill name", {
     hint: "e.g. my-code-review",
@@ -366,9 +524,9 @@ function setFrontmatter(file, key, value) {
 async function manageLibrary(proj) {
   for (;;) {
     const items = library();
-    if (!items.length) { out.write(`${RAIL}  ${ink.dim("The library is empty. Choose “Create a new skill” to add one.")}\n`); return; }
     const uses = Object.fromEntries(items.map((t) => [t.name, usedBy(t.name).length]));
     const v = await choose(`Your library ${ink.dim(`· ${items.length} skills · pick one to manage`)}`, [
+      { icon: "✚", label: "Create a new skill", value: "\0create", hint: "with an AI agent, from GitHub, or blank" },
       ...items.map((t) => ({
         icon: uses[t.name] ? "■" : "□",
         label: t.name,
@@ -378,6 +536,7 @@ async function manageLibrary(proj) {
       { icon: "←", label: "Back", value: "back" },
     ]);
     if (v === null || v === "back") return;
+    if (v === "\0create") { await createSkill(proj); out.write("\n"); continue; }
     await manageSkill(v, proj);
   }
 }
