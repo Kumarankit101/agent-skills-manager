@@ -72,12 +72,44 @@ function readDesc(text) {
   else if (/^'.*'$/.test(desc)) desc = desc.slice(1, -1).replace(/''/g, "'");
   return desc || "(no description)";
 }
+// Every skill at any depth: { name, desc, dir, group }. group is its folder in the library
+// ("" at the top). Folders only organise the library; a skill is known by its own name.
+// Also records every folder that is not a skill in FOLDERS.
+const SKIP_TOP = new Set(["bin", "projects"]);
+let FOLDERS = [];
 function library() {
-  if (!fs.existsSync(LIB)) return [];
-  return fs.readdirSync(LIB, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && fs.existsSync(path.join(LIB, d.name, "SKILL.md")))
-    .map((d) => ({ name: d.name, desc: readDesc(fs.readFileSync(path.join(LIB, d.name, "SKILL.md"), "utf8")) }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  const skills = [], folders = [];
+  const walk = (dir, rel) => {
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (!e.isDirectory() || e.name.startsWith(".") || e.name === "node_modules" || (!rel && SKIP_TOP.has(e.name))) continue;
+      const p = path.join(dir, e.name), r = rel ? `${rel}/${e.name}` : e.name;
+      if (fs.existsSync(path.join(p, "SKILL.md"))) {
+        skills.push({ name: e.name, dir: p, group: rel, desc: readDesc(fs.readFileSync(path.join(p, "SKILL.md"), "utf8")) });
+      } else { folders.push(r); walk(p, r); }
+    }
+  };
+  if (fs.existsSync(LIB)) walk(LIB, "");
+  FOLDERS = folders.sort();
+  return skills.sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name));
+}
+const skillDir = (name) => (library().find((s) => s.name === name) || {}).dir || null;
+const taken = (name) => library().some((s) => s.name === name);
+const folders = () => (library(), FOLDERS);
+const where = (dir) => path.relative(LIB, path.dirname(dir)) || "top level";
+// Insert a heading before each folder, for grouped lists.
+function grouped(items, key = (t) => t.group) {
+  const outList = [];
+  let last = null;
+  const anyGroup = items.some((t) => key(t));
+  for (const t of items) {
+    const g = key(t);
+    if (anyGroup && g !== last) outList.push({ header: true, label: g ? `${g}/` : "top level" });
+    last = g;
+    outList.push(t);
+  }
+  return outList;
 }
 function selected() {
   const r = spawnSync(CLI, ["selected"], { encoding: "utf8" });
@@ -92,7 +124,7 @@ function run(args) {
   for (const l of lines) {
     const t = l.trim();
     if (/^removed\s/.test(t)) continue; // shown in the change list already
-    else if (/^(skipped|missing)\s/.test(t)) out.write("  " + ink.warn("▲ ") + ink.soft(t.replace(/^\w+\s+/, "")) + "\n");
+    else if (/^(skipped|missing|duplicate)\s/.test(t)) out.write("  " + ink.warn("▲ ") + ink.soft(t.replace(/^\w+\s+/, "")) + "\n");
     else if (/^WARNING\s/.test(t)) out.write("  " + ink.bad("✖ ") + ink.bad(t.replace(/^WARNING\s+/, "")) + "\n");
     else if (/personal skill\(s\) linked/.test(t)) summary = t;
     else out.write("  " + ink.dim(t) + "\n");
@@ -137,43 +169,62 @@ const Q = (q) => `${ink.accent("◆")}  ${bold(q)}`;
 const DONE = (q, a) => `${ink.ok("◇")}  ${ink.soft(q)}  ${ink.dim("›")} ${ink.accent2(a)}`;
 const RAIL = ink.faint("│");
 
+// Move the cursor to the next selectable row (headings are skipped).
+function step(list, i, dir) {
+  for (let n = 0; n < list.length; n++) {
+    i = (i + dir + list.length) % list.length;
+    if (!list[i].header) return i;
+  }
+  return i;
+}
+const HEADING = (label) => `${RAIL}   ${ink.accent("▾")} ${ink.dim(label)}`;
+
 async function choose(question, options) {
-  let i = 0;
-  const labelW = Math.max(...options.map((o) => vlen(o.label))) + 2;
-  const render = () => draw([
-    Q(question),
-    RAIL,
-    ...options.map((o, k) => {
-      const at = k === i;
-      const icon = at ? ink.accent(o.icon) : ink.dim(o.icon);
-      const label = at ? bold(ink.accent2(pad(o.label, labelW))) : ink.soft(pad(o.label, labelW));
-      return `${RAIL} ${at ? ink.accent("❯") : " "} ${icon}  ${label}${at && o.hint ? ink.dim(o.hint) : ""}`;
-    }),
-    RAIL,
-    keyhints([["↑↓", "move"], ["enter", "select"], ["esc", "quit"]]),
-  ]);
+  let i = step(options, -1, 1), top = 0;
+  const room = Math.max(6, (out.rows || 24) - 8);
+  const labelW = Math.max(...options.filter((o) => !o.header).map((o) => vlen(o.label))) + 2;
+  const render = () => {
+    if (i < top) top = Math.max(0, i - 1);
+    if (i >= top + room) top = i - room + 1;
+    const more = options.length > room ? ink.dim(`   ${top + 1}–${Math.min(top + room, options.length)} of ${options.length}`) : "";
+    draw([
+      Q(question),
+      RAIL,
+      ...options.slice(top, top + room).map((o, k) => {
+        if (o.header) return HEADING(o.label);
+        const at = top + k === i;
+        const icon = at ? ink.accent(o.icon) : ink.dim(o.icon);
+        const label = at ? bold(ink.accent2(pad(o.label, labelW))) : ink.soft(pad(o.label, labelW));
+        return `${RAIL} ${at ? ink.accent("❯") : " "} ${icon}  ${label}${at && o.hint ? ink.dim(o.hint) : ""}`;
+      }),
+      RAIL + more,
+      keyhints([["↑↓", "move"], ["enter", "select"], ["esc", "back"]]),
+    ]);
+  };
   render();
   const v = await keys((k) => {
-    if (k === "up" || k === "k") i = (i - 1 + options.length) % options.length;
-    else if (k === "down" || k === "j") i = (i + 1) % options.length;
+    if (k === "up" || k === "k") i = step(options, i, -1);
+    else if (k === "down" || k === "j") i = step(options, i, 1);
     else if (k === "return" || k === "enter") return options[i].value;
     else if (k === "escape" || k === "q") return null;
     render();
   });
-  settle([DONE(question, v === null ? "quit" : options.find((o) => o.value === v).label)]);
+  settle([DONE(question, v === null ? "back" : options.find((o) => !o.header && o.value === v).label)]);
   return v;
 }
 
 async function pick(question, items, preset) {
   const on = new Set(preset);
-  let i = 0, top = 0;
+  const real = items.filter((t) => !t.header);
+  let i = step(items, -1, 1), top = 0;
   const room = Math.max(4, (out.rows || 24) - 12);
-  const nameW = Math.min(30, Math.max(...items.map((t) => t.name.length)) + 2);
+  const nameW = Math.min(30, Math.max(...real.map((t) => t.name.length)) + 2);
   const render = () => {
-    if (i < top) top = i;
+    if (i < top) top = Math.max(0, i - 1);
     if (i >= top + room) top = i - room + 1;
     const descW = Math.max(10, COLS() - nameW - 12);
     const rows = items.slice(top, top + room).map((t, k) => {
+      if (t.header) return HEADING(t.label);
       const at = top + k === i, sel = on.has(t.name);
       const box = sel ? ink.ok("■") : ink.dim("□");
       const name = at ? bold(ink.accent2(pad(t.name, nameW))) : sel ? ink.soft(pad(t.name, nameW)) : ink.dim(pad(t.name, nameW));
@@ -191,18 +242,18 @@ async function pick(question, items, preset) {
       ...detail.map((d) => `${RAIL}  ${ink.accent("▍")} ${ink.soft(d)}`),
       ...(detail.length < 2 ? [`${RAIL}`] : []),
       RAIL,
-      `${RAIL}  ${ink.ok(String(on.size))} ${ink.dim(`of ${items.length} selected`)}`,
+      `${RAIL}  ${ink.ok(String(on.size))} ${ink.dim(`of ${real.length} selected`)}`,
       keyhints([["↑↓", "move"], ["space", "select"], ["a", "all"], ["n", "none"], ["enter", "confirm"], ["esc", "back"]]),
     ]);
   };
   render();
   const v = await keys((k, str) => {
-    if (k === "up" || k === "k") i = (i - 1 + items.length) % items.length;
-    else if (k === "down" || k === "j") i = (i + 1) % items.length;
+    if (k === "up" || k === "k") i = step(items, i, -1);
+    else if (k === "down" || k === "j") i = step(items, i, 1);
     else if (k === "space" || str === " ") { const n = items[i].name; on.has(n) ? on.delete(n) : on.add(n); }
-    else if (k === "a") items.forEach((t) => on.add(t.name));
+    else if (k === "a") real.forEach((t) => on.add(t.name));
     else if (k === "n") on.clear();
-    else if (k === "return" || k === "enter") return items.map((t) => t.name).filter((n) => on.has(n));
+    else if (k === "return" || k === "enter") return real.map((t) => t.name).filter((n) => on.has(n));
     else if (k === "escape" || k === "q") return null;
     render();
   });
@@ -269,9 +320,13 @@ function header(proj) {
     `${ink.dim("library")} ${ink.soft(String(items.length))} ${ink.dim(items.length === 1 ? "skill" : "skills")}`,
     proj ? `${ink.dim("in use")} ${ink.ok(String(used))}` : "",
   ].filter(Boolean).join(ink.faint("  ·  "));
+  const seen = new Map();
+  items.forEach((t) => seen.set(t.name, [...(seen.get(t.name) || []), t]));
+  const dups = [...seen.values()].filter((l) => l.length > 1);
   out.write("\n" + box([
     `${bold(gradient("agent-skills"))}  ${ink.dim("your skills, any project, never committed")}`,
     stats,
+    ...dups.map((l) => `${ink.warn("▲")} ${ink.soft(`${l.length} skills are named ${l[0].name}:`)} ${ink.dim(l.map((t) => where(t.dir)).join(", "))}`),
   ], { color: ink.accent }).join("\n") + "\n\n");
 }
 
@@ -279,7 +334,7 @@ async function chooseForProject(proj) {
   const items = library();
   if (!items.length) { out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft("Your library is empty. Create a skill first.")}\n`); return; }
   const before = selected();
-  const after = await pick(`Which skills should ${proj} use?`, items, before);
+  const after = await pick(`Which skills should ${proj} use?`, grouped(items), before);
   if (after === null) return;
   const added = after.filter((n) => !before.includes(n));
   const removed = before.filter((n) => !after.includes(n));
@@ -322,21 +377,24 @@ async function createSkill(proj) {
 }
 
 // After skills appear in the library: check them, save history, offer to use them here.
-async function welcome(names, proj, how) {
+async function welcome(names, proj, how, updated = []) {
   if (!names.length) { out.write(`${RAIL}  ${ink.dim("No new skill was added to the library.")}\n`); return; }
   for (const n of names) {
     const t = library().find((s) => s.name === n);
     const problems = [];
     if (!t || t.desc === "(no description)") problems.push("no description");
-    const head = fs.readFileSync(path.join(LIB, n, "SKILL.md"), "utf8").match(/^name:\s*(.*)$/m);
+    const head = fs.readFileSync(path.join(skillDir(n), "SKILL.md"), "utf8").match(/^name:\s*(.*)$/m);
     if (!head || head[1].trim().replace(/^["']|["']$/g, "") !== n) problems.push("name: in SKILL.md differs from the folder");
-    out.write(`${ink.ok("✔")}  ${bold("New skill")} ${ink.accent2(n)}\n`);
+    out.write(`${ink.ok("✔")}  ${bold(updated.includes(n) ? "Updated" : "New skill")} ${ink.accent2(n)} ${ink.dim(`in ${where(skillDir(n))}`)}\n`);
     if (t) wrap(t.desc, Math.min(COLS() - 8, 76), 3).forEach((l) => out.write(`${RAIL}  ${ink.soft(l)}\n`));
     problems.forEach((p) => out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft(p)} ${ink.dim("· fix it in Manage my library")}\n`));
   }
   saveHistory(`${names.join(", ")}: ${how}`);
-  if (proj && (await confirm(`Use ${names.length > 1 ? "them" : names[0]} in ${proj} now?`))) {
-    run(["add", ...names]);
+  const inUse = proj ? selected() : [];
+  const fresh = names.filter((n) => !inUse.includes(n));
+  if (updated.length && proj) run(["sync"]); // an updated skill used here is re-linked as it is now
+  if (proj && fresh.length && (await confirm(`Use ${fresh.length > 1 ? "them" : fresh[0]} in ${proj} now?`))) {
+    run(["add", ...fresh]);
     out.write(`${ink.ok("✔")}  ${ink.soft(`Active in ${proj}`)} ${ink.dim("· start a new agent session to load it")}\n`);
   }
 }
@@ -357,9 +415,12 @@ async function createWithAgent(proj, agents, request = null) {
     request = await ask("What skill do you want?", { hint: "describe it, or paste a GitHub/web link · enter to explain inside the agent" });
     if (request === null) return;
   }
+  const existing = folders();
   const prompt = [
     `Create a new skill in this library (${LIB}).`,
     `First read skill-writer/SKILL.md and follow it.`,
+    `Put the skill in the folder of this library where it fits best. Existing folders: ${existing.length ? existing.join(", ") : "none yet"}.`,
+    `Use the top level if none fits; make a new folder only if it is a clear category for this and future skills. Tell me which folder you chose and why.`,
     "",
     request ? `What I want: ${request}` : "Ask me what skill I want.",
   ].join("\n");
@@ -370,9 +431,10 @@ async function createWithAgent(proj, agents, request = null) {
   spawnSync(agent.cmd, [prompt], { cwd: LIB, stdio: "inherit" });
   const created = [...skillNames()].filter((n) => !before.has(n));
   out.write(`\n${ink.accent("✦")}  ${bold(`Back from ${agent.label}`)}\n`);
-  const changed = spawnSync("git", ["-C", LIB, "status", "--porcelain"], { encoding: "utf8" }).stdout
-    .split("\n").filter(Boolean).map((l) => l.slice(3).split("/")[0]).filter((d) => d && !created.includes(d) && skillNames().has(d));
-  if ([...new Set(changed)].length) out.write(`${RAIL}  ${ink.dim(`Also changed: ${[...new Set(changed)].join(", ")}`)}\n`);
+  const paths = spawnSync("git", ["-C", LIB, "status", "--porcelain"], { encoding: "utf8" }).stdout
+    .split("\n").filter(Boolean).map((l) => path.join(LIB, l.slice(3).replace(/^"|"$/g, "")));
+  const changed = library().filter((t) => !created.includes(t.name) && paths.some((p) => p.startsWith(t.dir + path.sep))).map((t) => t.name);
+  if (changed.length) out.write(`${RAIL}  ${ink.dim(`Also changed: ${changed.join(", ")}`)}\n`);
   await welcome(created, proj, `written with ${agent.label}`);
 }
 
@@ -386,11 +448,9 @@ function findSkills(root) {
   const found = [];
   const walk = (dir, depth) => {
     if (depth > 6) return;
+    if (fs.existsSync(path.join(dir, "SKILL.md"))) { found.push(dir); return; } // a skill: do not look inside it
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (e.name === ".git" || e.name === "node_modules") continue;
-      const p = path.join(dir, e.name);
-      if (e.isDirectory()) walk(p, depth + 1);
-      else if (e.name === "SKILL.md") found.push(dir);
+      if (e.isDirectory() && e.name !== ".git" && e.name !== "node_modules") walk(path.join(dir, e.name), depth + 1);
     }
   };
   walk(root, 0);
@@ -428,30 +488,61 @@ async function importFromGitHub(proj, agents) {
       }
       return;
     }
-    const chosen = await pick(`Which skills from ${gh.owner}/${gh.repo}?`, found.map((f, i) => ({ ...f, name: f.name, key: i })), found.length === 1 ? [found[0].name] : []);
+    // Where each skill lands: the source repo's own folders, under owner/repo.
+    // github.com/mattpocock/skills  skills/engineering/tdd  ->  mattpocock/skills/engineering/tdd
+    const repoRoot = path.join(tmp, "repo");
+    const slug = (x) => x.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "x";
+    const inRepo = (f) => path.relative(repoRoot, path.dirname(f.dir)).split(path.sep).filter(Boolean);
+    const destGroup = (f) => {
+      let rel = inRepo(f);
+      if (rel[0] === "skills") rel = rel.slice(1);
+      return [gh.owner, gh.repo, ...rel].map(slug).join("/");
+    };
+    found.forEach((f) => { f.group = inRepo(f).join("/"); });
+    found.sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name));
+    const chosen = await pick(`Which skills from ${gh.owner}/${gh.repo}?`, grouped(found), found.length === 1 ? [found[0].name] : []);
     if (!chosen || !chosen.length) return;
-    const commit = spawnSync("git", ["-C", path.join(tmp, "repo"), "rev-parse", "--short", "HEAD"], { encoding: "utf8" }).stdout.trim();
-    const added = [];
+    out.write("\n" + box(chosen.map((n) => {
+      const f = found.find((x) => x.name === n);
+      return `${ink.soft(pad(n, 24))}${ink.dim("→ ")}${ink.accent2(destGroup(f) + "/")}${ink.dim(slug(n))}`;
+    }), { title: bold("Will be copied to ~/agent-skills/"), width: Math.min(COLS() - 2, 90) }).map((l) => "   " + l).join("\n") + "\n\n");
+    if (!(await confirm(`Import ${chosen.length === 1 ? "it" : `these ${chosen.length}`}?`))) return;
+    const commit = spawnSync("git", ["-C", repoRoot, "rev-parse", "--short", "HEAD"], { encoding: "utf8" }).stdout.trim();
+    const added = [], updated = [];
     for (const n of chosen) {
       const f = found.find((x) => x.name === n);
-      let target = NAME_OK.test(n) ? n : n.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-      if (fs.existsSync(path.join(LIB, target))) {
-        out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft(`${target} already exists in your library.`)}\n`);
-        target = await ask(`New name for ${n}`, { initial: `${target}-2`, hint: "or keep typing; enter to confirm",
-          check: (a) => (!NAME_OK.test(a) ? "Lowercase letters, digits and hyphens only." : fs.existsSync(path.join(LIB, a)) ? `${a} already exists.` : null) });
-        if (target === null) continue;
+      let target = NAME_OK.test(n) ? n : slug(n);
+      const group = destGroup(f);
+      let dest = path.join(LIB, group, target);
+      const mine = library().find((t) => t.name === target);
+      if (mine) {
+        const same = mine.dir === dest;
+        const how = await choose(`${target} is already in your library${same ? " (from this repo)" : ` (in ${where(mine.dir)})`}`, [
+          same && { icon: "↻", label: "Update it", value: "update", hint: "replace it with this version" },
+          { icon: "⧉", label: "Keep both", value: "rename", hint: "import this one under another name" },
+          { icon: "→", label: "Skip it", value: "skip" },
+        ].filter(Boolean));
+        if (how === null || how === "skip") continue;
+        if (how === "update") { fs.rmSync(dest, { recursive: true, force: true }); updated.push(target); }
+        if (how === "rename") {
+          target = await ask(`New name for ${n}`, { initial: `${target}-2`,
+            check: (a) => (!NAME_OK.test(a) ? "Lowercase letters, digits and hyphens only." : taken(a) ? `${a} already exists.` : null) });
+          if (target === null) continue;
+          dest = path.join(LIB, group, target);
+        }
       }
-      fs.cpSync(f.dir, path.join(LIB, target), { recursive: true, filter: (s) => !s.split(path.sep).includes(".git") });
-      if (target !== n) setFrontmatter(path.join(LIB, target, "SKILL.md"), "name", target);
-      fs.writeFileSync(path.join(LIB, target, "SOURCE.md"),
-        `Imported from https://github.com/${gh.owner}/${gh.repo}${gh.sub ? `/tree/${gh.branch || "HEAD"}/${path.relative(path.join(tmp, "repo"), f.dir)}` : ""} at commit ${commit} on ${new Date().toISOString().slice(0, 10)}.\n`);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.cpSync(f.dir, dest, { recursive: true, filter: (x) => !x.split(path.sep).includes(".git") });
+      if (target !== n) setFrontmatter(path.join(dest, "SKILL.md"), "name", target);
+      fs.writeFileSync(path.join(dest, "SOURCE.md"),
+        `Imported from https://github.com/${gh.owner}/${gh.repo}/tree/${gh.branch || "HEAD"}/${path.relative(repoRoot, f.dir)} at commit ${commit} on ${new Date().toLocaleDateString("en-CA")}.\n`);
       if (f.scripts.length) {
         out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft(`${target} contains scripts an agent may run: ${f.scripts.slice(0, 4).join(", ")}${f.scripts.length > 4 ? "…" : ""}`)}\n`);
         out.write(`${RAIL}    ${ink.dim("Read them before using it (Manage my library → Show in Finder).")}\n`);
       }
       added.push(target);
     }
-    await welcome(added, proj, `imported from ${gh.owner}/${gh.repo}@${commit}`);
+    await welcome(added, proj, `${updated.length === added.length ? "updated" : "imported"} from ${gh.owner}/${gh.repo}@${commit}`, updated);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -462,16 +553,19 @@ async function createBlank(proj) {
   const name = await ask("Skill name", {
     hint: "e.g. code-review",
     check: (a) => !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(a) ? "Lowercase letters, digits and hyphens only, like code-review."
-      : fs.existsSync(path.join(LIB, a)) ? `${a} already exists in the library.` : null,
+      : taken(a) ? `${a} already exists in the library.` : null,
   });
   if (name === null) return;
+  const group = await pickFolder(`Which folder should ${name} go in?`);
+  if (group === null) return;
   out.write(`${RAIL}\n`);
   const desc = await ask("When should an agent use it?", {
     hint: "one sentence: all an agent sees until it needs the skill",
     check: (a) => a.length < 10 ? "Write a full sentence, e.g. \"Use this whenever you review a pull request.\"" : null,
   });
   if (desc === null) return;
-  const dir = path.join(LIB, name), file = path.join(dir, "SKILL.md");
+  const dir = path.join(LIB, group, name), file = path.join(dir, "SKILL.md");
+  if (fs.existsSync(dir)) { out.write(`${RAIL}  ${ink.bad("✖")} ${ink.soft(`${path.relative(LIB, dir)} already exists as a folder.`)}\n`); return; }
   fs.mkdirSync(dir, { recursive: true });
   const title = name.replace(/-/g, " ");
   fs.writeFileSync(file,
@@ -501,6 +595,35 @@ description: ${yamlValue(desc)}
 
 // ---------- library management ----------
 const NAME_OK = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const FOLDER_OK = /^[a-z0-9]+(-[a-z0-9]+)*(\/[a-z0-9]+(-[a-z0-9]+)*)*$/;
+
+// Choose a folder of the library: "" for the top level, null for back.
+async function pickFolder(question, current = null) {
+  const list = folders();
+  const v = await choose(question, [
+    { icon: "⌂", label: "Top level", value: "\0top", hint: current === "" ? "current" : "not in a folder" },
+    ...list.map((f) => ({ icon: "▸", label: `${f}/`, value: f, hint: f === current ? "current" : "" })),
+    { icon: "✚", label: "New folder…", value: "\0new", hint: "e.g. engineering, or writing/blog" },
+    { icon: "←", label: "Back", value: "\0back" },
+  ]);
+  if (v === null || v === "\0back") return null;
+  if (v === "\0top") return "";
+  if (v !== "\0new") return v;
+  const skills = library();
+  const f = await ask("Folder name", { hint: "lowercase; use / to nest, e.g. writing/blog",
+    check: (a) => !FOLDER_OK.test(a) ? "Lowercase words with hyphens, nested with /, like engineering or writing/blog."
+      : SKIP_TOP.has(a.split("/")[0]) ? `${a.split("/")[0]} is used by the skills command.`
+      : skills.some((t) => path.join(LIB, a) === t.dir || path.join(LIB, a).startsWith(t.dir + path.sep)) ? "That is a skill, not a folder."
+      : null });
+  return f;
+}
+
+// Remove folders left empty, up to the library.
+function prune(dir) {
+  for (let d = dir; d.startsWith(LIB + path.sep); d = path.dirname(d)) {
+    try { if (fs.readdirSync(d).filter((x) => x !== ".DS_Store").length) break; fs.rmSync(d, { recursive: true }); } catch { break; }
+  }
+}
 const yamlValue = (s) => (/^[\s\-?:,\[\]{}#&*!|>'"%@`]|: | #/.test(s) ? JSON.stringify(s) : s);
 const PROJ_DIR = path.join(LIB, "projects");
 
@@ -553,12 +676,13 @@ async function manageLibrary(proj) {
     const uses = Object.fromEntries(items.map((t) => [t.name, usedBy(t.name).length]));
     const v = await choose(`Your library ${ink.dim(`· ${items.length} skills · pick one to manage`)}`, [
       { icon: "✚", label: "Create a new skill", value: "\0create", hint: "with an AI agent, from GitHub, or blank" },
-      ...items.map((t) => ({
+      ...grouped(items.map((t) => ({
+        group: t.group,
         icon: uses[t.name] ? "■" : "□",
         label: t.name,
         value: t.name,
         hint: `${uses[t.name] ? `in ${uses[t.name]} project${uses[t.name] > 1 ? "s" : ""} · ` : ""}${fit(t.desc, 46)}`,
-      })),
+      }))),
       { icon: "←", label: "Back", value: "back" },
     ]);
     if (v === null || v === "back") return;
@@ -569,8 +693,9 @@ async function manageLibrary(proj) {
 
 async function manageSkill(name, proj) {
   for (;;) {
-    const dir = path.join(LIB, name), file = path.join(dir, "SKILL.md");
-    if (!fs.existsSync(file)) return;
+    const dir = skillDir(name);
+    if (!dir) return;
+    const file = path.join(dir, "SKILL.md");
     const t = library().find((s) => s.name === name);
     const lists = usedBy(name);
     const files = fs.readdirSync(dir, { recursive: true }).filter((f) => fs.statSync(path.join(dir, f)).isFile()).length;
@@ -578,6 +703,7 @@ async function manageSkill(name, proj) {
     out.write("\n" + box([
       ...wrap(t.desc, width - 6, 4).map((l) => ink.soft(l)),
       "",
+      `${ink.dim("folder  ")}${ink.soft(where(dir))}`,
       `${ink.dim("used in ")}${lists.length ? lists.map((l) => ink.accent2(l.proj)).join(ink.dim(", ")) : ink.dim("no project")}`,
       `${ink.dim("files   ")}${ink.soft(String(files))}${ink.dim(`   ${dir.replace(os.homedir(), "~")}`)}`,
     ], { title: bold(ink.accent2(name)), width, color: ink.accent }).join("\n") + "\n\n");
@@ -586,6 +712,7 @@ async function manageSkill(name, proj) {
       { icon: "✎", label: "Edit instructions", value: "edit", hint: "opens SKILL.md" },
       { icon: "✐", label: "Change description", value: "desc", hint: "when an agent should use it" },
       { icon: "⇄", label: "Rename", value: "rename", hint: "projects using it follow" },
+      { icon: "↦", label: "Move to another folder", value: "move", hint: `now in ${where(dir)}` },
       { icon: "⧉", label: "Duplicate", value: "dup", hint: "start a new skill from this one" },
       proj && { icon: lists.some(isHere) ? "−" : "+", label: lists.some(isHere) ? `Stop using it in ${proj}` : `Use it in ${proj}`, value: "toggle" },
       { icon: "⌕", label: "Show in Finder", value: "finder" },
@@ -610,10 +737,10 @@ async function manageSkill(name, proj) {
 
     if (v === "rename") {
       const n = await ask("New name", { initial: name, hint: "lowercase and hyphens",
-        check: (a) => (!NAME_OK.test(a) ? "Lowercase letters, digits and hyphens only." : a === name ? "That is the current name." : fs.existsSync(path.join(LIB, a)) ? `${a} already exists.` : null) });
+        check: (a) => (!NAME_OK.test(a) ? "Lowercase letters, digits and hyphens only." : a === name ? "That is the current name." : taken(a) || fs.existsSync(path.join(path.dirname(dir), a)) ? `${a} already exists.` : null) });
       if (n === null) continue;
-      fs.renameSync(dir, path.join(LIB, n));
-      setFrontmatter(path.join(LIB, n, "SKILL.md"), "name", n);
+      fs.renameSync(dir, path.join(path.dirname(dir), n));
+      setFrontmatter(path.join(path.dirname(dir), n, "SKILL.md"), "name", n);
       const missed = lists.filter((l) => !updateProject(l, (ns) => ns.map((x) => (x === name ? n : x)))).map((l) => l.proj);
       saveHistory(`${name}: renamed to ${n}`);
       out.write(`${ink.ok("✔")}  ${ink.soft(`Renamed to ${n}`)}${lists.length ? ink.dim(` · re-linked in ${lists.length - missed.length} project(s)`) : ""}\n`);
@@ -623,13 +750,28 @@ async function manageSkill(name, proj) {
 
     if (v === "dup") {
       const n = await ask("Name of the copy", { initial: name + "-2",
-        check: (a) => (!NAME_OK.test(a) ? "Lowercase letters, digits and hyphens only." : fs.existsSync(path.join(LIB, a)) ? `${a} already exists.` : null) });
+        check: (a) => (!NAME_OK.test(a) ? "Lowercase letters, digits and hyphens only." : taken(a) || fs.existsSync(path.join(path.dirname(dir), a)) ? `${a} already exists.` : null) });
       if (n === null) continue;
-      fs.cpSync(dir, path.join(LIB, n), { recursive: true });
-      setFrontmatter(path.join(LIB, n, "SKILL.md"), "name", n);
+      fs.cpSync(dir, path.join(path.dirname(dir), n), { recursive: true });
+      setFrontmatter(path.join(path.dirname(dir), n, "SKILL.md"), "name", n);
       saveHistory(`${n}: copied from ${name}`);
       out.write(`${ink.ok("✔")}  ${ink.soft(`Created ${n}`)}\n`);
       if (await confirm(`Manage ${n} now?`)) name = n;
+    }
+
+    if (v === "move") {
+      const cur = path.relative(LIB, path.dirname(dir));
+      const g = await pickFolder(`Move ${name} to which folder?`, cur);
+      if (g === null || g === cur) continue;
+      const dest = path.join(LIB, g, name);
+      if (fs.existsSync(dest)) { out.write(`${RAIL}  ${ink.bad("✖")} ${ink.soft(`${path.relative(LIB, dest)} already exists.`)}\n`); continue; }
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.renameSync(dir, dest);
+      prune(path.dirname(dir));
+      const missed = lists.filter((l) => !updateProject(l, (ns) => ns)).map((l) => l.proj); // re-point the links
+      saveHistory(`${name}: moved to ${g || "top level"}`);
+      out.write(`${ink.ok("✔")}  ${ink.soft(`Moved to ${g ? g + "/" : "top level"}`)}${lists.length ? ink.dim(` · re-linked in ${lists.length - missed.length} project(s)`) : ""}\n`);
+      if (missed.length) out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft(`Run skills → Re-link inside: ${missed.join(", ")}`)}\n`);
     }
 
     if (v === "toggle") {
@@ -644,6 +786,7 @@ async function manageSkill(name, proj) {
       if (!(await confirm(`Delete ${name}?`, false))) continue;
       const missed = lists.filter((l) => !updateProject(l, (ns) => ns.filter((x) => x !== name))).map((l) => l.proj);
       fs.rmSync(dir, { recursive: true, force: true });
+      prune(path.dirname(dir));
       saveHistory(`${name}: deleted`);
       out.write(`${ink.ok("✔")}  ${ink.soft(`Deleted ${name}`)}\n`);
       out.write(`${RAIL}  ${ink.dim(`Changed your mind? It is kept in the library's history: git -C ~/agent-skills log`)}\n`);
@@ -662,7 +805,7 @@ async function main() {
   for (;;) {
     const options = [
       proj && { icon: "◉", label: "Choose skills for this project", value: "choose" },
-      { icon: "☰", label: "Manage my library", value: "manage", hint: "create, edit, rename, duplicate, delete" },
+      { icon: "☰", label: "Manage my library", value: "manage", hint: "create, edit, move, rename, delete" },
       proj && { icon: "↻", label: "Re-link this project", value: "sync", hint: "after a clone, new worktree or new machine" },
       { icon: "✕", label: "Exit", value: "exit" },
     ].filter(Boolean);

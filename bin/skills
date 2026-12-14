@@ -91,6 +91,28 @@ remember_path() {
 }
 
 names() { grep -v '^[[:space:]]*#' "$MANIFEST" | sed 's/[[:space:]]//g' | grep -v '^$' || true; }
+
+# Every skill folder in the library, at any depth (folders only organise the library;
+# a skill is known by its folder's name). A SKILL.md inside a skill (an example in its
+# references, say) is not another skill.
+all_skills() {
+  find "$LIB" \( -name .git -o -name node_modules -o -path "$LIB/bin" -o -path "$LIB/projects" \) -prune \
+    -o -name SKILL.md -type f -print 2>/dev/null \
+  | sed 's#/SKILL\.md$##' | LC_ALL=C sort \
+  | awk '{ p = $0; inside = 0
+           while ((i = match(p, /\/[^\/]*$/)) > 0) { p = substr(p, 1, i - 1); if (p in kept) { inside = 1; break } }
+           if (!inside) { kept[$0] = 1; print } }'
+}
+# The folder of the skill with this name ("" if none). Warns if two folders share the name.
+skill_dir() {
+  local found first
+  found="$(all_skills | awk -F/ -v n="$1" '$NF == n')"
+  first="$(printf '%s\n' "$found" | head -1)"
+  if [ "$(printf '%s\n' "$found" | grep -c .)" -gt 1 ]; then
+    echo "  duplicate  two skills are named '$1'; using ${first#"$LIB"/}" >&2
+  fi
+  printf '%s\n' "$first"
+}
 listed() { names | grep -qx "$1"; }
 
 hide() {
@@ -120,8 +142,10 @@ sync() {
   done
   # Link what is listed, the same way in every target.
   while IFS= read -r n; do
-    if [ ! -f "$LIB/$n/SKILL.md" ]; then
-      echo "  missing  '$n' is not in $LIB (no $n/SKILL.md)" >&2; skipped=$((skipped + 1)); continue
+    local src
+    src="$(skill_dir "$n")"
+    if [ -z "$src" ]; then
+      echo "  missing  '$n' is not in the library $LIB" >&2; skipped=$((skipped + 1)); continue
     fi
     if owned "$n"; then
       echo "  skipped  '$n': the project has its own skill with that name; yours was not linked anywhere" >&2
@@ -130,7 +154,7 @@ sync() {
     fi
     for t in "${TARGETS[@]}"; do
       hide "/$t/$n"
-      ln -sfn "$LIB/$n" "$t/$n"
+      ln -sfn "$src" "$t/$n"
       if [ "$GIT" = 1 ] && ! git check-ignore -q "$t/$n"; then
         echo "  WARNING  $t/$n is NOT ignored by git here (a .gitignore rule overrides it). Do not commit it." >&2
       fi
@@ -149,7 +173,7 @@ case "$cmd" in
   add)
     [ $# -gt 0 ] || { echo "usage: skills add <name>..." >&2; exit 1; }
     for n in "$@"; do
-      [ -f "$LIB/$n/SKILL.md" ] || { echo "skills: no skill '$n' in $LIB" >&2; exit 1; }
+      [ -n "$(skill_dir "$n" 2>/dev/null)" ] || { echo "skills: no skill '$n' in $LIB" >&2; exit 1; }
       listed "$n" || echo "$n" >> "$MANIFEST"
     done
     sync ;;
@@ -162,8 +186,9 @@ case "$cmd" in
     sync ;;
   set)
     # Replace this project's list with exactly these names (none = no skills).
-    for n in "$@"; do [ -f "$LIB/$n/SKILL.md" ] || { echo "skills: no skill '$n' in $LIB" >&2; exit 1; }; done
-    : > "$MANIFEST"
+    for n in "$@"; do [ -n "$(skill_dir "$n" 2>/dev/null)" ] || { echo "skills: no skill '$n' in $LIB" >&2; exit 1; }; done
+    grep '^# path: ' "$MANIFEST" > "$MANIFEST.tmp" || true
+    mv "$MANIFEST.tmp" "$MANIFEST"
     for n in "$@"; do echo "$n" >> "$MANIFEST"; done
     sync ;;
   selected)
@@ -173,14 +198,14 @@ case "$cmd" in
   list|ls)
     echo "library: $LIB   project: $PROJ"
     found=0
-    for d in "$LIB"/*/SKILL.md; do
-      [ -f "$d" ] || continue
+    while IFS= read -r d; do
       found=1
-      n="$(basename "$(dirname "$d")")"
+      n="$(basename "$d")"
+      rel="${d#"$LIB"/}"; group="${rel%/*}"; [ "$group" = "$rel" ] && group="" || group="$group/"
       m=" "; listed "$n" && m="*"
-      desc="$(sed -n 's/^description:[[:space:]]*//p' "$d" | head -1 | cut -c1-70)"
-      printf ' %s %-24s %s\n' "$m" "$n" "$desc"
-    done
+      desc="$(sed -n 's/^description:[[:space:]]*//p' "$d/SKILL.md" | head -1 | cut -c1-60)"
+      printf ' %s %-36s %s\n' "$m" "$group$n" "$desc"
+    done < <(all_skills)
     [ $found = 1 ] || echo "  (no skills yet: make a folder with a SKILL.md in $LIB)" ;;
   where)
     echo "library:   $LIB"

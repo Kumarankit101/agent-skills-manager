@@ -12,9 +12,17 @@ whether the skill is ever used, and the body decides whether it is used well.
 
 ## Where it goes
 
-- Unless told otherwise, create it in the personal library: `~/agent-skills/<name>/SKILL.md`.
+- Unless told otherwise, create it in the personal library `~/agent-skills`, inside the
+  folder where it fits best: `~/agent-skills/<folder>/<name>/SKILL.md`.
+- Choosing the folder: look at the existing folders first (`ls` the library) and use one
+  whose other skills are the same kind of work. Use the top level if none fits. Make a new
+  folder only for a clear category that this and future skills will share (e.g.
+  `engineering`, `writing`), lowercase with hyphens; nest with `/` only when it helps.
+  Never put a skill inside another skill's folder. Say which folder you chose and why.
+- Skill names are unique across the whole library, whatever folder they are in: projects
+  get a flat list of skills. Check no skill anywhere in the library has the name already.
 - Never edit `bin/`, `projects/` or another skill in the library unless asked.
-- One skill per folder. The folder name and the `name:` field are the same.
+- The folder name and the `name:` field are the same.
 
 ## 1. Understand what is wanted (before writing)
 

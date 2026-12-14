@@ -57,7 +57,8 @@ Imported skills are from the internet: read any scripts in them before using the
 
 ```
 AGENTS.md, CLAUDE.md     rules for an agent working in this library
-<skill-name>/SKILL.md    a skill (name: and description: at the top, then instructions)
+<folder>/<skill>/SKILL.md  a skill, in any folder you like (name: and description: at the top)
+<owner>/<repo>/.../<skill>  skills imported from GitHub keep the repo's own folders
 projects/<name>.txt      which skills each project uses, one name per line (first line: its folder)
 bin/skills               the command (does the linking and the git checks)
 bin/skills-ui.mjs        the interactive menu (Node, no dependencies)
@@ -71,6 +72,15 @@ brought back: `git log` to find it, then `git checkout <commit>^ -- <skill-name>
 
 Renaming or deleting a skill updates every project that uses it (each project's folder is
 remembered in `projects/<repo>.txt`). Git worktrees of a project: run `skills` → Re-link inside them.
+
+## Folders
+
+Folders only organise the library. A skill is known by its own name, which must be unique
+across the library: a project gets a flat list (`.claude/skills/tdd`), wherever `tdd` lives.
+- Imported from GitHub: `github.com/mattpocock/skills` → `mattpocock/skills/engineering/tdd`.
+- Blank template: you choose the folder (or the top level, or a new one).
+- With an AI agent: it picks the folder that fits, following `skill-writer`.
+- Manage my library → a skill → Move to another folder. Projects using it are re-linked.
 
 ## Rules
 
