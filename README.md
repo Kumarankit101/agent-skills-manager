@@ -6,6 +6,19 @@ committed to a project.
 
 ## Command
 
+Type `skills` (no arguments) for the interactive menu:
+
+```
+? What do you want to do?
+❯ Choose skills for this project     ↑↓ move, space select, enter confirm
+  Create a new skill                 asks a name and when to use it, writes SKILL.md
+  Show my skill library
+  Re-link this project               after a clone, new worktree or new machine
+  Exit
+```
+
+The same, without the menu (for scripts):
+
 ```
 skills list              every skill here; * = used in the current project
 skills add <name>...     use these skills in the current project
@@ -19,7 +32,8 @@ skills where             show where everything is
 ```
 <skill-name>/SKILL.md    a skill (name: and description: at the top, then instructions)
 projects/<repo>.txt      which skills each project uses, one name per line
-bin/skills               the command
+bin/skills               the command (does the linking and the git checks)
+bin/skills-ui.mjs        the interactive menu (Node, no dependencies)
 ```
 
 ## Rules

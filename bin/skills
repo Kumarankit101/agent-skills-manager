@@ -1,8 +1,8 @@
 #!/bin/bash
 # skills: link personal skills from a central library into a project, privately.
 #
-# Run inside any git repo:
-#   skills list              every skill in the library; * = used in this project
+# Run with no arguments for the interactive menu. Or, inside any git repo:
+#   skills list             every skill in the library; * = used in this project
 #   skills add <name>...     use these skills in this project
 #   skills remove <name>...  stop using them here
 #   skills sync              make this project match its list (after a clone, a new worktree, a new machine)
@@ -16,7 +16,11 @@ set -euo pipefail
 LIB="${SKILLS_HOME:-$HOME/agent-skills}"
 TARGETS=(".claude/skills" ".agents/skills")
 
-case "${1:-help}" in add|remove|rm|sync|list|ls|where) ;; *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
+# No arguments in a terminal: open the interactive menu.
+if [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ] && command -v node >/dev/null; then
+  exec node "$(dirname "$(realpath "$0")")/skills-ui.mjs"
+fi
+case "${1:-help}" in add|remove|rm|set|selected|sync|list|ls|where) ;; *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "skills: not inside a git repo" >&2; exit 1; }
 PROJ="$(basename "$(git rev-parse --path-format=absolute --git-common-dir | sed 's#/\.git$##')")"
@@ -95,6 +99,14 @@ case "$cmd" in
       mv "$MANIFEST.tmp" "$MANIFEST"
     done
     sync ;;
+  set)
+    # Replace this project's list with exactly these names (none = no skills).
+    for n in "$@"; do [ -f "$LIB/$n/SKILL.md" ] || { echo "skills: no skill '$n' in $LIB" >&2; exit 1; }; done
+    : > "$MANIFEST"
+    for n in "$@"; do echo "$n" >> "$MANIFEST"; done
+    sync ;;
+  selected)
+    names ;;
   sync)
     sync ;;
   list|ls)
