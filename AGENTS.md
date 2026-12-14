@@ -5,7 +5,7 @@ the `skills` command, which links them in; nothing here is ever committed to a p
 
 ## When asked to create, import or change a skill
 
-Read `my-skill-writer/SKILL.md` first and follow it.
+Read `skill-writer/SKILL.md` first and follow it.
 
 ## Never
 

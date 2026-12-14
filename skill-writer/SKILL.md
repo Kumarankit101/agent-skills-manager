@@ -1,5 +1,5 @@
 ---
-name: my-skill-writer
+name: skill-writer
 description: How to create or improve an agent skill (a folder with a SKILL.md). Use this whenever you are asked to write, make, import, adapt or fix a skill, including turning a GitHub repository, a web page, a document or a workflow description into a skill.
 ---
 
@@ -28,15 +28,17 @@ whether the skill is ever used, and the body decides whether it is used well.
 
 ## 2. Name
 
-- Lowercase letters, digits and hyphens. Start with `my-` (e.g. `my-code-review`) so it
-  never clashes with a team's or a vendor's skill.
-- Name the job, not the tool: `my-release-notes`, not `my-git-helper`.
+- Lowercase letters, digits and hyphens, short: `code-review`, `release-notes`.
+- Name the job, not the tool: `release-notes`, not `git-helper`.
+- Check the library for a skill with the same or a similar name first; improve that one
+  instead of making a second. (If a project already has its own skill with the same name,
+  the `skills` command keeps the project's and skips this one, so prefer a specific name.)
 
 ## 3. Frontmatter
 
 ```markdown
 ---
-name: my-code-review
+name: code-review
 description: <what it does>. Use this whenever <the situations>, even if <the less obvious case>.
 ---
 ```
@@ -70,7 +72,7 @@ The description is the most important line in the skill:
 
 ## 6. Check before finishing
 
-- [ ] Folder name = `name:`; starts with `my-`; frontmatter parses (`---` lines, `name`, `description`).
+- [ ] Folder name = `name:`; frontmatter parses (`---` lines, `name`, `description`).
 - [ ] Reading only the description, would an agent know when to load it? Write 3 requests
       that should trigger it and 2 that should not, and check the description separates them.
 - [ ] Every step is something an agent can actually do in a repository or terminal.

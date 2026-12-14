@@ -54,10 +54,16 @@ function git(...args) {
   const r = spawnSync("git", args, { encoding: "utf8" });
   return r.status === 0 ? r.stdout.trim() : null;
 }
+// This folder as the `skills` command sees it: { name, root, main, git, blocked }.
+let PINFO = null;
 function project() {
-  const common = git("rev-parse", "--path-format=absolute", "--git-common-dir");
-  return common ? path.basename(common.replace(/\/\.git$/, "")) : null;
+  const r = spawnSync(CLI, ["info"], { encoding: "utf8" });
+  if (r.status !== 0) return null;
+  PINFO = Object.fromEntries(r.stdout.split("\n").filter(Boolean).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+  PINFO.git = PINFO.git === "1";
+  return PINFO.blocked ? null : PINFO.name;
 }
+const isHere = (list) => list.path && PINFO && list.path === PINFO.main;
 // The description from SKILL.md frontmatter, including folded (>, |) and quoted forms.
 function readDesc(text) {
   const m = text.match(/^description:[ \t]*(.*(?:\n[ \t]+.*)*)$/m);
@@ -257,7 +263,9 @@ function header(proj) {
   const items = library();
   const used = proj ? selected().length : 0;
   const stats = [
-    proj ? `${ink.dim("project")} ${bold(ink.accent2(proj))}` : ink.dim("not inside a git project"),
+    proj ? `${ink.dim("project")} ${bold(ink.accent2(proj))}${PINFO.git ? "" : ink.dim(" (folder, not git)")}`
+      : PINFO && PINFO.blocked ? ink.dim(`${PINFO.main.replace(os.homedir(), "~")} is ${PINFO.blocked.split(":")[0]}, not a project`)
+      : ink.dim("not a project"),
     `${ink.dim("library")} ${ink.soft(String(items.length))} ${ink.dim(items.length === 1 ? "skill" : "skills")}`,
     proj ? `${ink.dim("in use")} ${ink.ok(String(used))}` : "",
   ].filter(Boolean).join(ink.faint("  ·  "));
@@ -284,7 +292,8 @@ async function chooseForProject(proj) {
   const r = run(["set", ...after]);
   if (r.ok) {
     out.write(`${ink.ok("✔")}  ${bold(`${after.length} ${after.length === 1 ? "skill" : "skills"} active in ${proj}`)}\n`);
-    out.write(`${RAIL}  ${ink.dim("Linked for Claude Code and for Codex, Cursor & co. Nothing added to git.")}\n`);
+    out.write(`${RAIL}  ${ink.dim(`Linked for Claude Code and for Codex, Cursor & co. ${PINFO.git ? "Nothing added to git." : "Not a git project, so nothing can commit them."}`)}\n`);
+    if (!PINFO.git) out.write(`${RAIL}  ${ink.dim("If you run git init here later, choose Re-link once to hide them from git.")}\n`);
     out.write(`${RAIL}  ${ink.dim("Start a new agent session to load them.")}\n`);
   }
 }
@@ -318,7 +327,6 @@ async function welcome(names, proj, how) {
   for (const n of names) {
     const t = library().find((s) => s.name === n);
     const problems = [];
-    if (!/^my-/.test(n)) problems.push("name does not start with my-");
     if (!t || t.desc === "(no description)") problems.push("no description");
     const head = fs.readFileSync(path.join(LIB, n, "SKILL.md"), "utf8").match(/^name:\s*(.*)$/m);
     if (!head || head[1].trim().replace(/^["']|["']$/g, "") !== n) problems.push("name: in SKILL.md differs from the folder");
@@ -351,7 +359,7 @@ async function createWithAgent(proj, agents, request = null) {
   }
   const prompt = [
     `Create a new skill in this library (${LIB}).`,
-    `First read my-skill-writer/SKILL.md and follow it.`,
+    `First read skill-writer/SKILL.md and follow it.`,
     "",
     request ? `What I want: ${request}` : "Ask me what skill I want.",
   ].join("\n");
@@ -450,10 +458,10 @@ async function importFromGitHub(proj, agents) {
 }
 
 async function createBlank(proj) {
-  out.write(`${RAIL}  ${ink.dim("A skill is a folder with a SKILL.md. Start the name with")} ${ink.accent2("my-")} ${ink.dim("so it never clashes with a team's skill.")}\n${RAIL}\n`);
+  out.write(`${RAIL}  ${ink.dim("A skill is a folder with a SKILL.md. Name it after the job it does, like")} ${ink.accent2("code-review")}${ink.dim(".")}\n${RAIL}\n`);
   const name = await ask("Skill name", {
-    hint: "e.g. my-code-review",
-    check: (a) => !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(a) ? "Lowercase letters, digits and hyphens only, like my-code-review."
+    hint: "e.g. code-review",
+    check: (a) => !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(a) ? "Lowercase letters, digits and hyphens only, like code-review."
       : fs.existsSync(path.join(LIB, a)) ? `${a} already exists in the library.` : null,
   });
   if (name === null) return;
@@ -465,7 +473,7 @@ async function createBlank(proj) {
   if (desc === null) return;
   const dir = path.join(LIB, name), file = path.join(dir, "SKILL.md");
   fs.mkdirSync(dir, { recursive: true });
-  const title = name.replace(/^my-/, "").replace(/-/g, " ");
+  const title = name.replace(/-/g, " ");
   fs.writeFileSync(file,
 `---
 name: ${name}
@@ -579,7 +587,7 @@ async function manageSkill(name, proj) {
       { icon: "✐", label: "Change description", value: "desc", hint: "when an agent should use it" },
       { icon: "⇄", label: "Rename", value: "rename", hint: "projects using it follow" },
       { icon: "⧉", label: "Duplicate", value: "dup", hint: "start a new skill from this one" },
-      proj && { icon: lists.some((l) => l.proj === proj) ? "−" : "+", label: lists.some((l) => l.proj === proj) ? `Stop using it in ${proj}` : `Use it in ${proj}`, value: "toggle" },
+      proj && { icon: lists.some(isHere) ? "−" : "+", label: lists.some(isHere) ? `Stop using it in ${proj}` : `Use it in ${proj}`, value: "toggle" },
       { icon: "⌕", label: "Show in Finder", value: "finder" },
       { icon: "✕", label: "Delete", value: "delete" },
       { icon: "←", label: "Back", value: "back" },
@@ -625,7 +633,7 @@ async function manageSkill(name, proj) {
     }
 
     if (v === "toggle") {
-      run([lists.some((l) => l.proj === proj) ? "remove" : "add", name]);
+      run([lists.some(isHere) ? "remove" : "add", name]);
       out.write(`${ink.ok("✔")}  ${ink.soft("Done")} ${ink.dim("· start a new agent session to see the change")}\n`);
     }
 

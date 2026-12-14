@@ -33,11 +33,22 @@ skills sync              rebuild the links (after a clone, a new worktree or a n
 skills where             show where everything is
 ```
 
+## What counts as a project
+
+- Inside a git repository: the repository (from any subfolder). The links are hidden from
+  git through `.git/info/exclude`, which is never committed.
+- Outside git: the folder you run it in, or a parent folder already set up as a project.
+  Nothing can commit the links there; after a later `git init`, choose Re-link once.
+- Never: your home folder (links there would apply to every project), `/`, or this library.
+
+Each project's list remembers its full path, so two folders with the same name get
+separate lists (`app.txt`, `app-2.txt`).
+
 ## Creating skills with an agent
 
-`my-skill-writer/` is the skill for writing skills. The menu opens the agent inside this
+`skill-writer/` is the skill for writing skills. The menu opens the agent inside this
 folder, where `AGENTS.md` (and `CLAUDE.md`, which points to it) tells it to follow
-`my-skill-writer`. You can also do it by hand: `cd ~/agent-skills && claude` (or `codex`)
+`skill-writer`. You can also do it by hand: `cd ~/agent-skills && claude` (or `codex`)
 and ask for a skill.
 
 Imported skills are from the internet: read any scripts in them before using them.
@@ -47,7 +58,7 @@ Imported skills are from the internet: read any scripts in them before using the
 ```
 AGENTS.md, CLAUDE.md     rules for an agent working in this library
 <skill-name>/SKILL.md    a skill (name: and description: at the top, then instructions)
-projects/<repo>.txt      which skills each project uses, one name per line
+projects/<name>.txt      which skills each project uses, one name per line (first line: its folder)
 bin/skills               the command (does the linking and the git checks)
 bin/skills-ui.mjs        the interactive menu (Node, no dependencies)
 ```
@@ -63,7 +74,8 @@ remembered in `projects/<repo>.txt`). Git worktrees of a project: run `skills` â
 
 ## Rules
 
-- Prefix my skills with `my-` so they never clash with a team's skills.
+- Short names for the job: `code-review`, `release-notes`. If a project has its own skill with the
+  same name, the project's wins and mine is skipped for that project.
 - The description says *when* to use the skill: it is all an agent sees until it needs it.
 - Keep SKILL.md short; put long material in `references/` next to it.
 

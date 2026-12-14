@@ -1,16 +1,17 @@
 #!/bin/bash
 # skills: link personal skills from a central library into a project, privately.
 #
-# Run with no arguments for the interactive menu. Or, inside any git repo:
+# Run with no arguments for the interactive menu. Or, inside a project folder:
 #   skills list             every skill in the library; * = used in this project
 #   skills add <name>...     use these skills in this project
 #   skills remove <name>...  stop using them here
 #   skills sync              make this project match its list (after a clone, a new worktree, a new machine)
 #   skills where             show the library, the project's list and the link folders
 #
-# Nothing it creates is ever committed: the links are listed in .git/info/exclude,
-# which lives inside .git and is never shared. The list of skills a project uses is
-# kept in the library (projects/<repo>.txt), not in the project.
+# A project is the git repository you are in or, outside git, the folder you are in.
+# Nothing it creates is ever committed: in a git project the links are listed in
+# .git/info/exclude, which lives inside .git and is never shared. The list of skills a
+# project uses is kept in the library (projects/<name>.txt), not in the project.
 set -euo pipefail
 
 LIB="${SKILLS_HOME:-$HOME/agent-skills}"
@@ -20,14 +21,62 @@ TARGETS=(".claude/skills" ".agents/skills")
 if [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ] && command -v node >/dev/null; then
   exec node "$(dirname "$(realpath "$0")")/skills-ui.mjs"
 fi
-case "${1:-help}" in add|remove|rm|set|selected|sync|list|ls|where) ;; *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
+case "${1:-help}" in add|remove|rm|set|selected|sync|list|ls|where|info) ;; *) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
 
-ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "skills: not inside a git repo" >&2; exit 1; }
-PROJ="$(basename "$(git rev-parse --path-format=absolute --git-common-dir | sed 's#/\.git$##')")"
-EXCLUDE="$(git rev-parse --path-format=absolute --git-common-dir)/info/exclude"
-MANIFEST="$LIB/projects/$PROJ.txt"
+# ---- Which project is this? ----
+GIT=0
+if TOP="$(git rev-parse --show-toplevel 2>/dev/null)"; then
+  # A git repository: the project is the repository. ROOT is this checkout (a worktree
+  # has its own); MAIN is the main checkout, which names the project.
+  GIT=1
+  ROOT="$TOP"
+  COMMON="$(git rev-parse --path-format=absolute --git-common-dir)"
+  MAIN="$(dirname "$COMMON")"
+  EXCLUDE="$COMMON/info/exclude"
+else
+  # Not git: the nearest folder (this one or a parent) that is already a project, else this one.
+  ROOT="$PWD"; d="$PWD"
+  while [ "$d" != "/" ] && [ "$d" != "$HOME" ]; do
+    if grep -qxF "# path: $d" "$LIB"/projects/*.txt 2>/dev/null; then ROOT="$d"; break; fi
+    d="$(dirname "$d")"
+  done
+  MAIN="$ROOT"
+  EXCLUDE=""
+fi
+PROJ="$(basename "$MAIN")"
 
-MAIN="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
+# Folders that must never be a project.
+BLOCKED=""
+case "$MAIN" in
+  "$HOME") BLOCKED="your home folder: skills linked here would apply to every project" ;;
+  /) BLOCKED="the top of the disk" ;;
+  "$LIB"|"$LIB"/*) BLOCKED="the skill library itself" ;;
+esac
+
+# The project's list in the library: the one that remembers this path; else a new one
+# named after the folder (with -2, -3 ... if another folder already has that name).
+find_manifest() {
+  local f base name n=1
+  for f in "$LIB"/projects/*.txt; do
+    [ -f "$f" ] && grep -qxF "# path: $MAIN" "$f" && { echo "$f"; return; }
+  done
+  base="$PROJ"; name="$base"
+  while [ -f "$LIB/projects/$name.txt" ] && grep -q '^# path: ' "$LIB/projects/$name.txt"; do
+    n=$((n + 1)); name="$base-$n"
+  done
+  echo "$LIB/projects/$name.txt"
+}
+MANIFEST="$(find_manifest)"
+
+if [ "${1:-}" = "info" ]; then
+  # For the menu: one key=value per line.
+  echo "name=$PROJ"; echo "root=$ROOT"; echo "main=$MAIN"; echo "git=$GIT"; echo "blocked=$BLOCKED"
+  exit 0
+fi
+if [ -n "$BLOCKED" ]; then
+  echo "skills: $MAIN is $BLOCKED. Run it inside a project folder." >&2
+  exit 1
+fi
 
 mkdir -p "$LIB/projects"
 touch "$MANIFEST"
@@ -45,6 +94,7 @@ names() { grep -v '^[[:space:]]*#' "$MANIFEST" | sed 's/[[:space:]]//g' | grep -
 listed() { names | grep -qx "$1"; }
 
 hide() {
+  [ "$GIT" = 1 ] || return 0   # outside git there is nothing that could commit it
   mkdir -p "$(dirname "$EXCLUDE")"
   touch "$EXCLUDE"
   grep -qxF "# personal skills (skills command)" "$EXCLUDE" || printf '\n# personal skills (skills command)\n' >> "$EXCLUDE"
@@ -81,7 +131,7 @@ sync() {
     for t in "${TARGETS[@]}"; do
       hide "/$t/$n"
       ln -sfn "$LIB/$n" "$t/$n"
-      if ! git check-ignore -q "$t/$n"; then
+      if [ "$GIT" = 1 ] && ! git check-ignore -q "$t/$n"; then
         echo "  WARNING  $t/$n is NOT ignored by git here (a .gitignore rule overrides it). Do not commit it." >&2
       fi
     done
@@ -136,7 +186,7 @@ case "$cmd" in
     echo "library:   $LIB"
     echo "this list: $MANIFEST"
     echo "links in:  $ROOT/${TARGETS[0]}  and  $ROOT/${TARGETS[1]}"
-    echo "hidden by: $EXCLUDE" ;;
+    if [ "$GIT" = 1 ]; then echo "hidden by: $EXCLUDE"; else echo "hidden by: (not a git project: nothing can commit the links)"; fi ;;
   *)
-    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' ;;
+    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' ;;  # not reached: help is handled at the top
 esac

@@ -1,5 +1,5 @@
 ---
-name: my-commit-message
+name: commit-message
 description: How to write a git commit message. Use this whenever you commit, amend, squash, or draft a commit message in any repository, even for a one-line change.
 ---
 
