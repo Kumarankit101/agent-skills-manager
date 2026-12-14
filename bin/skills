@@ -27,9 +27,19 @@ PROJ="$(basename "$(git rev-parse --path-format=absolute --git-common-dir | sed 
 EXCLUDE="$(git rev-parse --path-format=absolute --git-common-dir)/info/exclude"
 MANIFEST="$LIB/projects/$PROJ.txt"
 
+MAIN="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
+
 mkdir -p "$LIB/projects"
 touch "$MANIFEST"
 cd "$ROOT"
+
+# Remember where the project lives, so renaming or deleting a skill in the library
+# can update every project that uses it. Kept as a comment line in its list.
+remember_path() {
+  grep -v '^# path: ' "$MANIFEST" > "$MANIFEST.tmp" || true
+  { echo "# path: $MAIN"; cat "$MANIFEST.tmp"; } > "$MANIFEST"
+  rm -f "$MANIFEST.tmp"
+}
 
 names() { grep -v '^[[:space:]]*#' "$MANIFEST" | sed 's/[[:space:]]//g' | grep -v '^$' || true; }
 listed() { names | grep -qx "$1"; }
@@ -46,6 +56,7 @@ owned() { local t; for t in "${TARGETS[@]}"; do [ -e "$t/$1" ] && [ ! -L "$t/$1"
 
 sync() {
   local linked=0 skipped=0 t n
+  remember_path
   for t in "${TARGETS[@]}"; do
     mkdir -p "$t"
     # Remove links into the library that are no longer listed. Real folders are never touched.

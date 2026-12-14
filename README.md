@@ -36,6 +36,15 @@ bin/skills               the command (does the linking and the git checks)
 bin/skills-ui.mjs        the interactive menu (Node, no dependencies)
 ```
 
+## History
+
+Every change made from the menu (create, rename, new description, delete) is committed to this
+repo, and edits saved in an editor are committed when the menu closes. A deleted skill can be
+brought back: `git log` to find it, then `git checkout <commit>^ -- <skill-name>`.
+
+Renaming or deleting a skill updates every project that uses it (each project's folder is
+remembered in `projects/<repo>.txt`). Git worktrees of a project: run `skills` → Re-link inside them.
+
 ## Rules
 
 - Prefix my skills with `my-` so they never clash with a team's skills.

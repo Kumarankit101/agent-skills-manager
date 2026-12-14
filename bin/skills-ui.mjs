@@ -64,7 +64,10 @@ function library() {
     .filter((d) => d.isDirectory() && fs.existsSync(path.join(LIB, d.name, "SKILL.md")))
     .map((d) => {
       const text = fs.readFileSync(path.join(LIB, d.name, "SKILL.md"), "utf8");
-      const desc = (text.match(/^description:\s*(.*)$/m) || [, ""])[1].trim();
+      const m = text.match(/^description:[ \t]*(.*(?:\n[ \t]+.*)*)$/m);
+      let desc = m ? m[1].replace(/\n[ \t]+/g, " ").replace(/^[>|]-?\s*/, "").trim() : "";
+      if (/^".*"$/.test(desc)) { try { desc = JSON.parse(desc); } catch {} }
+      else if (/^'.*'$/.test(desc)) desc = desc.slice(1, -1).replace(/''/g, "'");
       return { name: d.name, desc: desc || "(no description)" };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -219,7 +222,7 @@ async function confirm(question, yes = true) {
   return r;
 }
 
-function ask(question, { hint = "", check = () => null } = {}) {
+function ask(question, { hint = "", check = () => null, initial = "" } = {}) {
   return new Promise((resolve) => {
     out.write(Q(question) + (hint ? "  " + ink.dim(hint) : "") + "\n");
     const rl = readline.createInterface({ input: process.stdin, output: out });
@@ -231,6 +234,7 @@ function ask(question, { hint = "", check = () => null } = {}) {
     });
     rl.on("SIGINT", () => { bye(); process.exit(130); });
     go();
+    if (initial) rl.write(initial);
   });
 }
 
@@ -289,7 +293,7 @@ async function createSkill(proj) {
   fs.writeFileSync(file,
 `---
 name: ${name}
-description: ${desc}
+description: ${yamlValue(desc)}
 ---
 
 # ${title[0].toUpperCase() + title.slice(1)}
@@ -298,6 +302,7 @@ description: ${desc}
      Keep this file short. Put long material in references/ next to it and say
      when to read it, e.g. "Read references/checklist.md before approving." -->
 `);
+  saveHistory(`${name}: created`);
   out.write(`\n${ink.ok("✔")}  ${bold("Created")} ${ink.accent2(name)}\n${RAIL}  ${ink.dim(file)}\n\n`);
   if (proj && (await confirm(`Use ${name} in ${proj} now?`))) {
     const r = run(["add", name]);
@@ -310,15 +315,154 @@ description: ${desc}
   }
 }
 
-function showLibrary(proj) {
-  const items = library();
-  const on = proj ? new Set(selected()) : new Set();
-  const width = Math.min(COLS() - 2, 96);
-  const nameW = Math.min(30, Math.max(8, ...items.map((t) => t.name.length)) + 2);
-  const rows = items.length
-    ? items.map((t) => `${on.has(t.name) ? ink.ok("■") : ink.dim("□")}  ${(on.has(t.name) ? ink.soft : ink.dim)(pad(t.name, nameW))}${ink.faint(fit(t.desc, width - nameW - 8))}`)
-    : [ink.dim("Empty. Choose “Create a new skill” to add the first one.")];
-  out.write("\n" + box([...rows, "", ink.dim(LIB) + (proj ? ink.dim(`   ■ in use in ${proj}`) : "")], { title: bold("Library") + ink.dim(` ${items.length}`), width }).join("\n") + "\n");
+// ---------- library management ----------
+const NAME_OK = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const yamlValue = (s) => (/^[\s\-?:,\[\]{}#&*!|>'"%@`]|: | #/.test(s) ? JSON.stringify(s) : s);
+const PROJ_DIR = path.join(LIB, "projects");
+
+// Every project list: { file, proj, path, names }.
+function projectLists() {
+  if (!fs.existsSync(PROJ_DIR)) return [];
+  return fs.readdirSync(PROJ_DIR).filter((f) => f.endsWith(".txt")).map((f) => {
+    const text = fs.readFileSync(path.join(PROJ_DIR, f), "utf8");
+    const p = (text.match(/^# path: (.*)$/m) || [])[1] || null;
+    const names = text.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+    return { file: path.join(PROJ_DIR, f), proj: f.replace(/\.txt$/, ""), path: p, names, text };
+  });
+}
+const usedBy = (name) => projectLists().filter((l) => l.names.includes(name));
+
+// Rewrite a project's list with the names changed by fn, then re-link that project.
+function updateProject(list, fn) {
+  const kept = list.text.split("\n").filter((l) => l.trim().startsWith("#"));
+  const names = fn(list.names);
+  fs.writeFileSync(list.file, [...kept, ...names].join("\n") + "\n");
+  if (list.path && fs.existsSync(list.path)) {
+    spawnSync(CLI, ["sync"], { cwd: list.path, encoding: "utf8" });
+    return true;
+  }
+  return false;
+}
+
+// Keep a history of the library, so a deleted or changed skill can be brought back.
+function saveHistory(message) {
+  if (!fs.existsSync(path.join(LIB, ".git"))) return;
+  spawnSync("git", ["-C", LIB, "add", "-A"]);
+  spawnSync("git", ["-C", LIB, "-c", "commit.gpgsign=false", "commit", "-q", "-m", message]);
+}
+
+function openFile(file) {
+  const editor = process.env.VISUAL || process.env.EDITOR;
+  if (editor) spawnSync(editor, [file], { stdio: "inherit", shell: false });
+  else spawnSync("open", ["-t", file]);
+}
+
+function setFrontmatter(file, key, value) {
+  const text = fs.readFileSync(file, "utf8");
+  const re = new RegExp(`^${key}:.*(\\n[ \\t]+.*)*$`, "m");
+  fs.writeFileSync(file, re.test(text) ? text.replace(re, `${key}: ${yamlValue(value)}`) : text);
+}
+
+async function manageLibrary(proj) {
+  for (;;) {
+    const items = library();
+    if (!items.length) { out.write(`${RAIL}  ${ink.dim("The library is empty. Choose “Create a new skill” to add one.")}\n`); return; }
+    const uses = Object.fromEntries(items.map((t) => [t.name, usedBy(t.name).length]));
+    const v = await choose(`Your library ${ink.dim(`· ${items.length} skills · pick one to manage`)}`, [
+      ...items.map((t) => ({
+        icon: uses[t.name] ? "■" : "□",
+        label: t.name,
+        value: t.name,
+        hint: `${uses[t.name] ? `in ${uses[t.name]} project${uses[t.name] > 1 ? "s" : ""} · ` : ""}${fit(t.desc, 46)}`,
+      })),
+      { icon: "←", label: "Back", value: "back" },
+    ]);
+    if (v === null || v === "back") return;
+    await manageSkill(v, proj);
+  }
+}
+
+async function manageSkill(name, proj) {
+  for (;;) {
+    const dir = path.join(LIB, name), file = path.join(dir, "SKILL.md");
+    if (!fs.existsSync(file)) return;
+    const t = library().find((s) => s.name === name);
+    const lists = usedBy(name);
+    const files = fs.readdirSync(dir, { recursive: true }).filter((f) => fs.statSync(path.join(dir, f)).isFile()).length;
+    const width = Math.min(COLS() - 2, 76);
+    out.write("\n" + box([
+      ...wrap(t.desc, width - 6, 4).map((l) => ink.soft(l)),
+      "",
+      `${ink.dim("used in ")}${lists.length ? lists.map((l) => ink.accent2(l.proj)).join(ink.dim(", ")) : ink.dim("no project")}`,
+      `${ink.dim("files   ")}${ink.soft(String(files))}${ink.dim(`   ${dir.replace(os.homedir(), "~")}`)}`,
+    ], { title: bold(ink.accent2(name)), width, color: ink.accent }).join("\n") + "\n\n");
+
+    const v = await choose(`What do you want to do with ${name}?`, [
+      { icon: "✎", label: "Edit instructions", value: "edit", hint: "opens SKILL.md" },
+      { icon: "✐", label: "Change description", value: "desc", hint: "when an agent should use it" },
+      { icon: "⇄", label: "Rename", value: "rename", hint: "projects using it follow" },
+      { icon: "⧉", label: "Duplicate", value: "dup", hint: "start a new skill from this one" },
+      proj && { icon: lists.some((l) => l.proj === proj) ? "−" : "+", label: lists.some((l) => l.proj === proj) ? `Stop using it in ${proj}` : `Use it in ${proj}`, value: "toggle" },
+      { icon: "⌕", label: "Show in Finder", value: "finder" },
+      { icon: "✕", label: "Delete", value: "delete" },
+      { icon: "←", label: "Back", value: "back" },
+    ].filter(Boolean));
+    if (v === null || v === "back") return;
+
+    if (v === "edit") {
+      openFile(file);
+      out.write(`${RAIL}  ${ink.dim("Opened. Save the file when you are done; changes reach every project at once.")}\n`);
+    }
+
+    if (v === "desc") {
+      const d = await ask("New description", { initial: t.desc, hint: "edit, then enter",
+        check: (a) => (a.length < 10 ? "Write a full sentence saying when to use the skill." : null) });
+      setFrontmatter(file, "description", d);
+      saveHistory(`${name}: new description`);
+      out.write(`${ink.ok("✔")}  ${ink.soft("Description updated")}\n`);
+    }
+
+    if (v === "rename") {
+      const n = await ask("New name", { initial: name, hint: "lowercase and hyphens",
+        check: (a) => (!NAME_OK.test(a) ? "Lowercase letters, digits and hyphens only." : a === name ? "That is the current name." : fs.existsSync(path.join(LIB, a)) ? `${a} already exists.` : null) });
+      fs.renameSync(dir, path.join(LIB, n));
+      setFrontmatter(path.join(LIB, n, "SKILL.md"), "name", n);
+      const missed = lists.filter((l) => !updateProject(l, (ns) => ns.map((x) => (x === name ? n : x)))).map((l) => l.proj);
+      saveHistory(`${name}: renamed to ${n}`);
+      out.write(`${ink.ok("✔")}  ${ink.soft(`Renamed to ${n}`)}${lists.length ? ink.dim(` · re-linked in ${lists.length - missed.length} project(s)`) : ""}\n`);
+      if (missed.length) out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft(`Run skills → Re-link inside: ${missed.join(", ")}`)}\n`);
+      name = n;
+    }
+
+    if (v === "dup") {
+      const n = await ask("Name of the copy", { initial: name + "-2",
+        check: (a) => (!NAME_OK.test(a) ? "Lowercase letters, digits and hyphens only." : fs.existsSync(path.join(LIB, a)) ? `${a} already exists.` : null) });
+      fs.cpSync(dir, path.join(LIB, n), { recursive: true });
+      setFrontmatter(path.join(LIB, n, "SKILL.md"), "name", n);
+      saveHistory(`${n}: copied from ${name}`);
+      out.write(`${ink.ok("✔")}  ${ink.soft(`Created ${n}`)}\n`);
+      if (await confirm(`Manage ${n} now?`)) name = n;
+    }
+
+    if (v === "toggle") {
+      run([lists.some((l) => l.proj === proj) ? "remove" : "add", name]);
+      out.write(`${ink.ok("✔")}  ${ink.soft("Done")} ${ink.dim("· start a new agent session to see the change")}\n`);
+    }
+
+    if (v === "finder") spawnSync("open", [dir]);
+
+    if (v === "delete") {
+      if (lists.length) out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft(`It is used in ${lists.map((l) => l.proj).join(", ")}; it will be removed there too.`)}\n`);
+      if (!(await confirm(`Delete ${name}?`, false))) continue;
+      const missed = lists.filter((l) => !updateProject(l, (ns) => ns.filter((x) => x !== name))).map((l) => l.proj);
+      fs.rmSync(dir, { recursive: true, force: true });
+      saveHistory(`${name}: deleted`);
+      out.write(`${ink.ok("✔")}  ${ink.soft(`Deleted ${name}`)}\n`);
+      out.write(`${RAIL}  ${ink.dim(`Changed your mind? It is kept in the library's history: git -C ~/agent-skills log`)}\n`);
+      if (missed.length) out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft(`Run skills → Re-link inside: ${missed.join(", ")}`)}\n`);
+      return;
+    }
+  }
 }
 
 function bye() { out.write(`\n${ink.dim("  bye")} ${ink.accent("✦")}\n\n`); }
@@ -331,7 +475,7 @@ async function main() {
     const options = [
       proj && { icon: "◉", label: "Choose skills for this project", value: "choose" },
       { icon: "✚", label: "Create a new skill", value: "create" },
-      { icon: "☰", label: "Show my library", value: "show" },
+      { icon: "☰", label: "Manage my library", value: "manage", hint: "edit, rename, duplicate, delete" },
       proj && { icon: "↻", label: "Re-link this project", value: "sync", hint: "after a clone, new worktree or new machine" },
       { icon: "✕", label: "Exit", value: "exit" },
     ].filter(Boolean);
@@ -339,13 +483,14 @@ async function main() {
     if (v === null || v === "exit") break;
     if (v === "choose") await chooseForProject(proj);
     if (v === "create") await createSkill(proj);
-    if (v === "show") showLibrary(proj);
+    if (v === "manage") await manageLibrary(proj);
     if (v === "sync") {
       const r = run(["sync"]);
       if (r.ok) out.write(`${ink.ok("✔")}  ${ink.soft("Re-linked")} ${ink.dim(r.summary ? r.summary.replace(/ for Claude.*/, "") : "")}\n`);
     }
     out.write("\n");
   }
+  saveHistory("library: edits"); // picks up anything saved in the editor
   bye();
 }
 
