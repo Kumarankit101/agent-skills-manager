@@ -113,7 +113,7 @@ function keys(handler) {
     out.write("\x1b[?25l");
     const onKey = (str, key = {}) => {
       if (key.ctrl && key.name === "c") { cleanup(); bye(); process.exit(130); }
-      const done = handler(key.name || str, str);
+      const done = handler(key.name || str, str, key);
       if (done !== undefined) { cleanup(); resolve(done); }
     };
     const cleanup = () => {
@@ -223,20 +223,33 @@ async function confirm(question, yes = true) {
   return r;
 }
 
-function ask(question, { hint = "", check = () => null, initial = "" } = {}) {
-  return new Promise((resolve) => {
-    out.write(Q(question) + (hint ? "  " + ink.dim(hint) : "") + "\n");
-    const rl = readline.createInterface({ input: process.stdin, output: out });
-    const go = () => rl.question(`${RAIL}  ${ink.accent("›")} `, (a) => {
-      const err = check(a.trim());
-      if (err) { out.write(`${RAIL}  ${ink.bad("✖ " + err)}\n`); return go(); }
-      rl.close();
-      resolve(a.trim());
-    });
-    rl.on("SIGINT", () => { bye(); process.exit(130); });
-    go();
-    if (initial) rl.write(initial);
+// One line of text. Returns the text, or null when the person presses Esc (go back).
+async function ask(question, { hint = "", check = () => null, initial = "" } = {}) {
+  let value = initial, err = null;
+  const render = () => {
+    const room = Math.max(20, (out.columns || 100) - 9);
+    const shown = [...value].length > room ? "…" + [...value].slice(-(room - 1)).join("") : value;
+    draw([
+      Q(question) + (hint ? "  " + ink.dim(hint) : ""),
+      `${RAIL}  ${ink.accent("›")} ${shown}${ink.accent("▏")}`,
+      err ? `${RAIL}  ${ink.bad("✖ " + err)}` : RAIL,
+      keyhints([["enter", "confirm"], ["esc", "back"], ["ctrl+u", "clear"]]),
+    ]);
+  };
+  render();
+  const v = await keys((k, str, key) => {
+    if (k === "escape") return null;
+    if (k === "return" || k === "enter") {
+      err = check(value.trim());
+      if (!err) return value.trim();
+    } else if (k === "backspace") value = [...value].slice(0, -1).join("");
+    else if (key.ctrl && k === "u") value = "";
+    else if (key.ctrl && k === "w") value = value.replace(/\S+\s*$/, "");
+    else if (str && !key.ctrl && !key.meta && str >= " " && k !== "tab") { value += str; err = null; }
+    render();
   });
+  settle([DONE(question, v === null ? "back" : v || "—")]);
+  return v;
 }
 
 // ---------- screens ----------
@@ -334,6 +347,7 @@ async function createWithAgent(proj, agents, request = null) {
   if (request === null) {
     out.write(`${RAIL}\n`);
     request = await ask("What skill do you want?", { hint: "describe it, or paste a GitHub/web link · enter to explain inside the agent" });
+    if (request === null) return;
   }
   const prompt = [
     `Create a new skill in this library (${LIB}).`,
@@ -386,6 +400,7 @@ async function importFromGitHub(proj, agents) {
   out.write(`${RAIL}\n`);
   const link = await ask("GitHub link", { hint: "a repo, or a folder in it: github.com/owner/repo/tree/main/skills/x",
     check: (a) => (parseGitHub(a) ? null : "That does not look like a GitHub link, e.g. https://github.com/owner/repo") });
+  if (link === null) return;
   const gh = parseGitHub(link);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "skills-import-"));
   try {
@@ -416,6 +431,7 @@ async function importFromGitHub(proj, agents) {
         out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft(`${target} already exists in your library.`)}\n`);
         target = await ask(`New name for ${n}`, { initial: `${target}-2`, hint: "or keep typing; enter to confirm",
           check: (a) => (!NAME_OK.test(a) ? "Lowercase letters, digits and hyphens only." : fs.existsSync(path.join(LIB, a)) ? `${a} already exists.` : null) });
+        if (target === null) continue;
       }
       fs.cpSync(f.dir, path.join(LIB, target), { recursive: true, filter: (s) => !s.split(path.sep).includes(".git") });
       if (target !== n) setFrontmatter(path.join(LIB, target, "SKILL.md"), "name", target);
@@ -440,11 +456,13 @@ async function createBlank(proj) {
     check: (a) => !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(a) ? "Lowercase letters, digits and hyphens only, like my-code-review."
       : fs.existsSync(path.join(LIB, a)) ? `${a} already exists in the library.` : null,
   });
+  if (name === null) return;
   out.write(`${RAIL}\n`);
   const desc = await ask("When should an agent use it?", {
     hint: "one sentence: all an agent sees until it needs the skill",
     check: (a) => a.length < 10 ? "Write a full sentence, e.g. \"Use this whenever you review a pull request.\"" : null,
   });
+  if (desc === null) return;
   const dir = path.join(LIB, name), file = path.join(dir, "SKILL.md");
   fs.mkdirSync(dir, { recursive: true });
   const title = name.replace(/^my-/, "").replace(/-/g, " ");
@@ -576,6 +594,7 @@ async function manageSkill(name, proj) {
     if (v === "desc") {
       const d = await ask("New description", { initial: t.desc, hint: "edit, then enter",
         check: (a) => (a.length < 10 ? "Write a full sentence saying when to use the skill." : null) });
+      if (d === null) continue;
       setFrontmatter(file, "description", d);
       saveHistory(`${name}: new description`);
       out.write(`${ink.ok("✔")}  ${ink.soft("Description updated")}\n`);
@@ -584,6 +603,7 @@ async function manageSkill(name, proj) {
     if (v === "rename") {
       const n = await ask("New name", { initial: name, hint: "lowercase and hyphens",
         check: (a) => (!NAME_OK.test(a) ? "Lowercase letters, digits and hyphens only." : a === name ? "That is the current name." : fs.existsSync(path.join(LIB, a)) ? `${a} already exists.` : null) });
+      if (n === null) continue;
       fs.renameSync(dir, path.join(LIB, n));
       setFrontmatter(path.join(LIB, n, "SKILL.md"), "name", n);
       const missed = lists.filter((l) => !updateProject(l, (ns) => ns.map((x) => (x === name ? n : x)))).map((l) => l.proj);
@@ -596,6 +616,7 @@ async function manageSkill(name, proj) {
     if (v === "dup") {
       const n = await ask("Name of the copy", { initial: name + "-2",
         check: (a) => (!NAME_OK.test(a) ? "Lowercase letters, digits and hyphens only." : fs.existsSync(path.join(LIB, a)) ? `${a} already exists.` : null) });
+      if (n === null) continue;
       fs.cpSync(dir, path.join(LIB, n), { recursive: true });
       setFrontmatter(path.join(LIB, n, "SKILL.md"), "name", n);
       saveHistory(`${n}: copied from ${name}`);
@@ -633,15 +654,13 @@ async function main() {
   for (;;) {
     const options = [
       proj && { icon: "◉", label: "Choose skills for this project", value: "choose" },
-      { icon: "✚", label: "Create a new skill", value: "create" },
-      { icon: "☰", label: "Manage my library", value: "manage", hint: "edit, rename, duplicate, delete" },
+      { icon: "☰", label: "Manage my library", value: "manage", hint: "create, edit, rename, duplicate, delete" },
       proj && { icon: "↻", label: "Re-link this project", value: "sync", hint: "after a clone, new worktree or new machine" },
       { icon: "✕", label: "Exit", value: "exit" },
     ].filter(Boolean);
     const v = await choose("What do you want to do?", options);
     if (v === null || v === "exit") break;
     if (v === "choose") await chooseForProject(proj);
-    if (v === "create") await createSkill(proj);
     if (v === "manage") await manageLibrary(proj);
     if (v === "sync") {
       const r = run(["sync"]);

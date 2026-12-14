@@ -11,12 +11,16 @@ Type `skills` (no arguments) for the interactive menu:
 ```
 ? What do you want to do?
 ❯ Choose skills for this project     ↑↓ move, space select, enter confirm
-  Create a new skill                 ✦ with an AI agent (Claude Code / Codex): describe it or give a link
+  Manage my library
+      ✚ Create a new skill           ✦ with an AI agent (Claude Code / Codex): describe it or give a link
                                      ⇣ import from GitHub: pick skills from a repo, copied with SOURCE.md
                                      ✎ blank template: write it yourself
-  Show my skill library
+      <a skill>                      edit instructions, change description, rename, duplicate,
+                                     use/stop in this project, show in Finder, delete
   Re-link this project               after a clone, new worktree or new machine
   Exit
+
+Esc goes back one step from anywhere, including while typing.
 ```
 
 The same, without the menu (for scripts):
