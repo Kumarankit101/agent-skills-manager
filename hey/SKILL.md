@@ -1,6 +1,6 @@
 ---
 name: hey
-description: to say i to usee in most charming way possible
+description: to say i to usee in most charming way possib
 ---
 
 # Hey
