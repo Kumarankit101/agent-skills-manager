@@ -440,6 +440,35 @@ async function welcome(names, proj, how, updated = []) {
     run(["add", ...fresh]);
     out.write(`${ink.ok("✔")}  ${ink.soft(`Active in ${proj}`)} ${ink.dim("· start a new agent session to load it")}\n`);
   }
+  const unseen = names.filter((n) => !updated.includes(n) && n !== EXPLAINER);
+  if (unseen.length && installed("claude") && (await confirm(`Have Claude Code explain ${unseen.length > 1 ? `these ${unseen.length}` : unseen[0]}?`, false))) await askAgent(unseen);
+}
+
+// Open Claude Code in the library, answering with the ask-skills skill: explain the given
+// skills, or (none given) ask what the user wants to know.
+async function askAgent(names = []) {
+  // Always Claude Code.
+  const agent = AGENTS.find((a) => a.cmd === "claude");
+  if (!installed(agent.cmd)) {
+    out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft("Claude Code (claude) is not installed, so there is no agent to explain skills.")}\n`);
+    return;
+  }
+  try { writeCatalog(); } catch {}
+  const guide = skillDir(EXPLAINER);
+  const dirs = names.map((n) => `${n} (${path.relative(LIB, skillDir(n))}/)`);
+  const prompt = [
+    guide ? `Read ${path.relative(LIB, guide)}/SKILL.md in this skill library (${LIB}) and follow it. Its CATALOG.md maps every skill here.`
+      : `This is my skill library (${LIB}). Each skill is a folder with a SKILL.md.`,
+    "Do not change any file unless I ask.",
+    "",
+    names.length === 1 ? `Explain the skill ${dirs[0]}: how it works, step by step, as described there. Then answer my questions about it.`
+      : names.length ? `I just added these skills: ${dirs.join(", ")}. Give me a short tour: one paragraph each on what it is for and how it starts, then how they connect. Then answer my questions.`
+      : "Ask me what I want to know about my skills.",
+  ].join("\n");
+  out.write(`\n${ink.accent("✦")}  ${bold(`Opening ${agent.label}`)} ${ink.dim("in ~/agent-skills, to explain")}\n`);
+  out.write(`${RAIL}  ${ink.dim("Ask anything. Exit the agent")} ${ink.dim(agent.cmd === "claude" ? "(/exit, or Ctrl+C twice)" : "(/quit, or Ctrl+C)")} ${ink.dim("to come back here.")}\n\n`);
+  spawnSync(agent.cmd, [prompt], { cwd: LIB, stdio: "inherit" });
+  out.write(`\n${ink.accent("✦")}  ${bold(`Back from ${agent.label}`)}\n`);
 }
 
 async function createWithAgent(proj, agents, request = null) {
@@ -723,15 +752,17 @@ function writeCatalog() {
       if (e.isDirectory()) walk(p); else outF.push(path.relative(dir, p));
     } };
     try { walk(dir); } catch {}
-    return outF.filter((f) => f !== "SKILL.md" && f !== "SOURCE.md").sort();
+    return outF.filter((f) => !["SKILL.md", "SOURCE.md", "CATALOG.md"].includes(f)).sort();
   };
   const info = items.map((t) => {
     const text = fs.readFileSync(path.join(t.dir, "SKILL.md"), "utf8");
     const fm = (text.match(/^---\n([\s\S]*?)\n---/) || [, ""])[1];
     const manual = /^disable-model-invocation:\s*true\s*$/m.test(fm);
     const body = text.slice(fm.length);
-    const mentions = [...new Set([...body.matchAll(/(?:^|[\s`(*"'])\/([a-z0-9][a-z0-9-]*)/g)].map((m) => m[1]))]
-      .filter((n) => n !== t.name && names.has(n));
+    // Another skill named as /name, `name`, "name", **name**, or a hyphenated name anywhere.
+    // (A plain word like "triage" is not counted: it is too often just the word.)
+    const mentions = [...names].filter((n) => n !== t.name && new RegExp(
+      `(^|[^a-z0-9-])(/${n}|\`/?${n}\`|"/?${n}"|'/?${n}'|\\*\\*/?${n}\\*\\*${n.includes("-") ? `|${n}` : ""})(?![a-z0-9-])`).test(body));
     let source = "";
     try {
       const m = fs.readFileSync(path.join(t.dir, "SOURCE.md"), "utf8").match(/(https:\/\/github\.com\/\S+) at commit (\w+) on ([\d-]+)/);
@@ -833,6 +864,7 @@ async function manageSkill(name, proj) {
     ], { title: bold(ink.accent2(name)), width, color: ink.accent }).join("\n") + "\n\n");
 
     const v = await choose(`What do you want to do with ${name}?`, [
+      { icon: "?", label: "Explain it", value: "explain", hint: "Claude Code reads it and tells you how it works" },
       { icon: "✎", label: "Edit instructions", value: "edit", hint: "opens SKILL.md" },
       { icon: "✐", label: "Change description", value: "desc", hint: "when an agent should use it" },
       { icon: "⇄", label: "Rename", value: "rename", hint: "projects using it follow" },
@@ -845,6 +877,7 @@ async function manageSkill(name, proj) {
     ].filter(Boolean));
     if (v === null || v === "back") return;
 
+    if (v === "explain") { await askAgent([name]); continue; }
     if (v === "edit") {
       openFile(file);
       out.write(`${RAIL}  ${ink.dim("Opened. Save the file when you are done; changes reach every project at once.")}\n`);
@@ -931,6 +964,7 @@ async function main() {
     const options = [
       proj && { icon: "◉", label: "Choose skills for this project", value: "choose" },
       { icon: "☰", label: "Manage my library", value: "manage", hint: "create, edit, move, rename, delete" },
+      { icon: "?", label: "Ask about my skills", value: "ask", hint: "which one to use, how one works" },
       proj && { icon: "↻", label: "Re-link this project", value: "sync", hint: "after a clone, new worktree or new machine" },
       proj && PINFO.inside && { icon: "⌂", label: `Make ${path.basename(PINFO.inside)} its own project`, value: "own", hint: `skills only in this folder, not all of ${proj}` },
       proj && PINFO.sub && { icon: "⌂", label: `Use the whole repo ${path.basename(PINFO.top)} instead`, value: "unown", hint: `${proj} stops being its own project` },
@@ -940,6 +974,7 @@ async function main() {
     if (v === null || v === "exit") break;
     if (v === "choose") await chooseForProject(proj);
     if (v === "manage") await manageLibrary(proj);
+    if (v === "ask") await askAgent();
     if (v === "own" || v === "unown") {
       if (v === "unown") {
         const n = selected().length;
