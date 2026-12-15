@@ -1,6 +1,6 @@
 ---
 name: ask-skills
-description: Explains the skills in the user's personal skill library (~/agent-skills). Which skill fits a task, how a given skill works step by step, what a skill will do or run, what skills they have or added lately, and how skills chain into a flow. Use this whenever the user asks which skill to use, what a skill does, how it works, what it needs, whether it is safe, what skills exist, or says "explain this skill", "ask skills" or "which one should I use", even about a skill not active in this project.
+description: Explains the skills in the user's personal skill library (~/agent-skills) and adds them to a project. Which skill fits a task, how a given skill works step by step, what a skill will do or run, what skills they have or added lately, how skills chain into a flow, and turning skills on or off in this project. Use this whenever the user asks which skill to use, what a skill does, how it works, whether it is safe, what skills exist, or to add, use, enable or remove a skill here, or says "explain this skill", "ask skills" or "which one should I use", even about a skill not active in this project.
 ---
 
 # Ask skills
@@ -92,6 +92,27 @@ For a large library, give the folders and counts first and offer to go into one.
 Answer step 5 of "Explain" in full: read every script line by line, and list each command
 that changes files, git, the network or settings. Recommend reading anything you could not.
 
+### "Add <skill> to this project" / "Set this project up with the skills it needs"
+
+Skills reach a project only as links into the library, made by the library's own command,
+`<library>/bin/skills` (the library path is on the catalog's `Library:` line). It links each
+skill for Claude Code (`.claude/skills/`) and other agents (`.agents/skills/`), hides the
+links from git, and records the choice in the library. Never copy a skill folder into the
+project, and never make or delete those links yourself.
+
+1. Work at the project's top folder (where `.git` is, or the folder the user opened you in).
+   `<library>/bin/skills selected` lists the skills already in use there.
+2. Choose the skills. If the user named them, check each exists in the catalog (suggest the
+   nearest name if not). If they asked you to choose, look at the project first (its
+   README, AGENTS.md or CLAUDE.md, languages, tests, CI, issue tracker) and shortlist from
+   the catalog, reading each candidate's `SKILL.md` before you suggest it.
+3. List what you will add, one line each on why, plus any skill they use that is not on yet
+   (the catalog's "points to"). Ask the user to confirm. Add only what they agree to.
+4. Run `<library>/bin/skills add <name> <name> ...` (and `<library>/bin/skills remove <name>`
+   to take one off). Show the command's output.
+5. Tell the user the skills load in a new agent session, and how each one starts: `/name`,
+   or by itself when a task matches (see the catalog's "invoked:" line).
+
 ### "Compare <a> and <b>"
 
 Read both. Say what each is for, where they overlap, and which to use when, in a short table.
@@ -101,4 +122,6 @@ Read both. Say what each is for, where they overlap, and which to use when, in a
 - Never describe a skill from its name or the catalog alone: read its `SKILL.md`.
 - Never edit another skill, `CATALOG.md`, or anything in the library's `bin/` or `projects/`.
   Only `FLOWS.md`, and only when the user agrees to save a flow.
-- Never add a skill to a project or run a skill's scripts while explaining it, unless asked.
+- Never add a skill to a project unless the user agreed to that skill, and only with
+  `<library>/bin/skills add`: never by copying it or linking it yourself.
+- Never run a skill's scripts while explaining it, unless asked.

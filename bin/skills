@@ -18,7 +18,8 @@
 # project uses is kept in the library (projects/<name>.txt), not in the project.
 set -euo pipefail
 
-LIB="${SKILLS_HOME:-$HOME/agent-skills}"
+# The library is the folder this command lives in (<library>/bin/skills), wherever it is.
+LIB="${SKILLS_HOME:-$(cd "$(dirname "$(realpath "$0")")/.." && pwd)}"
 TARGETS=(".claude/skills" ".agents/skills")
 
 # No arguments in a terminal: open the interactive menu.

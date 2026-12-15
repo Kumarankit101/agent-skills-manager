@@ -18,6 +18,7 @@ Type `skills` (no arguments) for the interactive menu:
                                      ✎ blank template: write it yourself
       <a skill>                      explain it, edit instructions, change description, rename,
                                      move, duplicate, use/stop in this project, show in Finder, delete
+  Add skills with Claude Code        it suggests or takes your list, you agree, it runs skills add
   Ask about a skill                  Claude Code answers with the ask-skills skill
   Re-link this project               after a clone, new worktree or new machine
   Exit
@@ -101,6 +102,9 @@ or how skills chain together.
   "Have Claude Code explain …?" after importing or creating with an agent. These open
   Claude Code in the library.
 - In a project: add `ask-skills` to it, then type `/ask-skills` or just ask "which skill …?".
+- Adding skills with an agent: **Add skills with Claude Code** in the menu opens Claude Code in
+  the project, or say "add tdd here" in any session that has `ask-skills`. Either way it
+  asks you first and runs `skills add`: links, never copies, kept out of git.
 
 ## Layout
 

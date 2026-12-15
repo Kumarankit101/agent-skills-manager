@@ -12,7 +12,8 @@ import { PassThrough } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 
-const LIB = process.env.SKILLS_HOME || path.join(os.homedir(), "agent-skills");
+// The library is the folder above this file (<library>/bin/skills-ui.mjs).
+const LIB = process.env.SKILLS_HOME || path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), "skills");
 const out = process.stdout;
 const COLS = () => Math.min(out.columns || 100, 110);
@@ -562,6 +563,47 @@ async function askAgent(names = []) {
   out.write(`${RAIL}  ${ink.dim("Ask anything. Exit the agent")} ${ink.dim(agent.cmd === "claude" ? "(/exit, or Ctrl+C twice)" : "(/quit, or Ctrl+C)")} ${ink.dim("to come back here.")}\n\n`);
   spawnSync(agent.cmd, [prompt], { cwd: LIB, stdio: "inherit" });
   out.write(`\n${ink.accent("✦")}  ${bold(`Back from ${agent.label}`)}\n`);
+}
+
+// Open Claude Code in this project to choose skills with it. It follows the ask-skills
+// skill, and may run only the skills command (which links, never copies) without asking.
+async function addWithAgent(proj) {
+  if (!installed("claude")) {
+    out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft("Claude Code (claude) is not installed.")}\n`);
+    return;
+  }
+  try { writeCatalog(); } catch {}
+  out.write(`${RAIL}\n`);
+  const want = await ask("What do you need skills for?", { hint: "e.g. \"add tdd and code-review\" · enter to let it look at the project and suggest" });
+  if (want === null) return;
+  const guide = skillDir(EXPLAINER);
+  const before = selected();
+  const prompt = [
+    `Help me choose skills from my skill library (${LIB}) for this project (${PINFO.root}).`,
+    guide ? `Read ${path.join(guide, "SKILL.md")} and follow its section "Add <skill> to this project". ${path.join(guide, "CATALOG.md")} maps every skill.`
+      : `Each skill is a folder with a SKILL.md in the library.`,
+    `Add skills only with ${CLI} add <names> (and ${CLI} remove <names>), run from ${PINFO.root}: it links them and keeps them out of git. Never copy a skill or make links yourself.`,
+    `Ask me before adding anything. Do not change any other file.`,
+    "",
+    want ? `What I want: ${want}` : "Look at this project, then suggest the skills that would help, with a reason for each.",
+  ].join("\n");
+  out.write(`\n${ink.accent("✦")}  ${bold("Opening Claude Code")} ${ink.dim(`in ${proj}, to choose skills`)}\n`);
+  out.write(`${RAIL}  ${ink.dim("It suggests, you agree, it runs skills add. Exit it (/exit, or Ctrl+C twice) to come back here.")}\n\n`);
+  spawnSync("claude", [
+    "--add-dir", LIB,
+    "--allowedTools", `Bash(${CLI} add:*)`, `Bash(${CLI} remove:*)`, `Bash(${CLI} selected:*)`, `Bash(${CLI} list:*)`, `Read(${LIB}/**)`,
+    "--", prompt,
+  ], { cwd: PINFO.root, stdio: "inherit" });
+  const after = selected();
+  const added = after.filter((n) => !before.includes(n)), removed = before.filter((n) => !after.includes(n));
+  out.write(`\n${ink.accent("✦")}  ${bold("Back from Claude Code")}\n`);
+  if (!added.length && !removed.length) { out.write(`${RAIL}  ${ink.dim("No skills changed in this project.")}\n`); return; }
+  out.write(box([
+    ...added.map((n) => `${ink.ok("+")} ${ink.soft(n)}`),
+    ...removed.map((n) => `${ink.bad("−")} ${ink.dim(n)}`),
+  ], { title: bold(`Changed in ${proj}`), width: Math.min(COLS() - 2, 52) }).map((l) => "   " + l).join("\n") + "\n");
+  out.write(`${RAIL}  ${ink.dim("Linked, not copied, and kept out of git. Start a new agent session to load them.")}\n`);
+  saveHistory(`${proj}: skills chosen with Claude Code`);
 }
 
 async function createWithAgent(proj, agents, request = null) {
@@ -1329,6 +1371,7 @@ async function main() {
   for (;;) {
     const options = [
       proj && { icon: "◉", label: "Choose skills for this project", value: "choose" },
+      proj && { icon: "✦", label: "Add skills with Claude Code", value: "agentadd", hint: "tell it what you need, or let it look at the project" },
       { icon: "☰", label: "Manage my library", value: "manage", hint: "create, edit, move, rename, delete" },
       { icon: "?", label: "Ask about a skill", value: "ask", hint: "which one to use, how one works" },
       proj && { icon: "↻", label: "Re-link this project", value: "sync", hint: "after a clone, new worktree or new machine" },
@@ -1339,6 +1382,7 @@ async function main() {
     const v = await choose("What do you want to do?", options);
     if (v === null || v === "exit") break;
     if (v === "choose") await chooseForProject(proj);
+    if (v === "agentadd") await addWithAgent(proj);
     if (v === "manage") await manageLibrary(proj);
     if (v === "ask") await askAgent();
     if (v === "own" || v === "unown") {
