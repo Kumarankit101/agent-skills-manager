@@ -448,7 +448,7 @@ A relentless interview to sharpen a plan or design.
 - pointed to by: /ask-matt
 - from: https://github.com/mattpocock/skills/tree/main/skills/productivity/grill-me (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
-- used in projects: none
+- used in projects: test
 
 ### grilling
 
@@ -460,7 +460,7 @@ Grill the user relentlessly about a plan, decision, or idea. Use when the user w
 - pointed to by: /ask-matt, /grill-with-docs, /improve-codebase-architecture, /triage, /wayfinder, /loop-me, /grill-me
 - from: https://github.com/mattpocock/skills/tree/main/skills/productivity/grilling (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
-- used in projects: none
+- used in projects: test
 
 ### handoff
 
