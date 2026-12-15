@@ -36,7 +36,7 @@ whether the skill is ever used, and the body decides whether it is used well.
 
 ## 2. Name
 
-- Lowercase letters, digits and hyphens, short: `code-review`, `release-notes`.
+- Lowercase letters, digits and hyphens, short: `api-docs`, `release-notes`.
 - Name the job, not the tool: `release-notes`, not `git-helper`.
 - Check the library for a skill with the same or a similar name first; improve that one
   instead of making a second. (If a project already has its own skill with the same name,
@@ -46,7 +46,7 @@ whether the skill is ever used, and the body decides whether it is used well.
 
 ```markdown
 ---
-name: code-review
+name: api-docs
 description: <what it does>. Use this whenever <the situations>, even if <the less obvious case>.
 ---
 ```

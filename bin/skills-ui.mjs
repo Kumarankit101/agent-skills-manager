@@ -8,6 +8,8 @@ import path from "node:path";
 import os from "node:os";
 import { spawnSync } from "node:child_process";
 import readline from "node:readline";
+import { PassThrough } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 
 const LIB = process.env.SKILLS_HOME || path.join(os.homedir(), "agent-skills");
@@ -147,24 +149,66 @@ function draw(lines) {
 }
 function settle(lines) { draw(lines); drawn = 0; }
 
-function keys(handler) {
+// Input. Mouse reports and the terminal's answers about the cursor position are taken out of
+// stdin here; everything else goes on to readline as key presses.
+const input = new PassThrough();
+const decoder = new StringDecoder("utf8");
+let pendingIn = "", onMouse = null, cursorRow = 0;
+const MOUSE_ON = "\x1b[?1000h\x1b[?1006h", MOUSE_OFF = "\x1b[?1000l\x1b[?1006l";
+let mouseOn = false;
+const mouse = (on) => { if (on !== mouseOn) { out.write(on ? MOUSE_ON : MOUSE_OFF); mouseOn = on; } };
+process.on("exit", () => { if (mouseOn) out.write(MOUSE_OFF); });
+process.stdin.on("data", (chunk) => {
+  let str = pendingIn + decoder.write(chunk);
+  pendingIn = "";
+  const cut = str.match(/\x1b\[(<[\d;]*|\d+;\d*)$/); // a report split across two reads
+  if (cut) { pendingIn = cut[0]; str = str.slice(0, -cut[0].length); }
+  str = str.replace(/\x1b\[<(\d+);(\d+);(\d+)([Mm])|\x1b\[(\d+);(\d+)R/g, (all, b, x, y, kind, row) => {
+    if (row) cursorRow = Number(row);
+    else if (onMouse) onMouse({ button: Number(b), x: Number(x), y: Number(y), press: kind === "M" });
+    return "";
+  });
+  if (str) input.write(str);
+});
+process.stdin.pause(); // listening above switched stdin on; keys() turns it on when needed
+readline.emitKeypressEvents(input);
+// The screen row of line `i` of what draw() last drew (1 = top of the screen), or 0 if unknown.
+const rowOf = (i) => (cursorRow ? cursorRow - drawn + i : 0);
+const askRow = () => out.write("\x1b[6n"); // the terminal answers with the cursor's row
+
+// Wait for keys. With opts.mouse, mouse events come to the handler as ("wheel", dir) and
+// ("click", lineIndex): the index of the line under the pointer in the last draw().
+function keys(handler, opts = {}) {
   return new Promise((resolve) => {
-    readline.emitKeypressEvents(process.stdin);
     process.stdin.setRawMode(true);
     process.stdin.resume();
     out.write("\x1b[?25l");
+    const finish = (done) => {
+      if (done !== undefined) { cleanup(); resolve(done); }
+      else if (opts.mouse) askRow();
+    };
     const onKey = (str, key = {}) => {
       if (key.ctrl && key.name === "c") { cleanup(); bye(); process.exit(130); }
-      const done = handler(key.name || str, str, key);
-      if (done !== undefined) { cleanup(); resolve(done); }
+      finish(handler(key.name || str, str, key));
     };
     const cleanup = () => {
-      process.stdin.off("keypress", onKey);
+      input.off("keypress", onKey);
+      onMouse = null;
+      mouse(false);
       process.stdin.setRawMode(false);
       process.stdin.pause();
       out.write("\x1b[?25h");
     };
-    process.stdin.on("keypress", onKey);
+    if (opts.mouse) {
+      mouse(true);
+      askRow();
+      onMouse = (m) => {
+        if (m.button & 32) return; // movement while a button is held
+        if (m.button & 64) return finish(handler("wheel", (m.button & 1) ? 1 : -1, {}));
+        if (m.press && (m.button & 3) === 0 && cursorRow) return finish(handler("click", m.y - rowOf(0), {}));
+      };
+    }
+    input.on("keypress", onKey);
   });
 }
 
@@ -202,17 +246,21 @@ async function choose(question, options) {
         return `${RAIL} ${at ? ink.accent("❯") : " "} ${icon}  ${label}${at && o.hint ? ink.dim(o.hint) : ""}`;
       }),
       RAIL + more,
-      keyhints([["↑↓", "move"], ["enter", "select"], ["esc", "back"]]),
+      keyhints([["↑↓/wheel", "move"], ["enter/click", "select"], ["esc", "back"]]),
     ]);
   };
   render();
-  const v = await keys((k) => {
-    if (k === "up" || k === "k") i = step(options, i, -1);
-    else if (k === "down" || k === "j") i = step(options, i, 1);
+  const v = await keys((k, str) => {
+    if (k === "up" || k === "k" || (k === "wheel" && str < 0)) i = step(options, i, -1);
+    else if (k === "down" || k === "j" || (k === "wheel" && str > 0)) i = step(options, i, 1);
+    else if (k === "click") {
+      const at = top + str - 2; // the list starts on the third line
+      if (str >= 2 && at < Math.min(top + room, options.length) && !options[at].header) return options[at].value;
+    }
     else if (k === "return" || k === "enter") return options[i].value;
     else if (k === "escape" || k === "q") return null;
     render();
-  });
+  }, { mouse: true });
   settle([DONE(question, v === null ? "back" : options.find((o) => !o.header && o.value === v).label)]);
   return v;
 }
@@ -235,7 +283,8 @@ async function view(t) {
   ]);
   render();
   await keys((k, str) => {
-    if (k === "up" || k === "k") top = Math.max(0, top - 1);
+    if (k === "wheel") top = Math.max(0, Math.min(last, top + str * 2));
+    else if (k === "up" || k === "k") top = Math.max(0, top - 1);
     else if (k === "down" || k === "j") top = Math.min(last, top + 1);
     else if (k === "space" || k === "pagedown" || str === " ") top = Math.min(last, top + room - 1);
     else if (k === "pageup" || k === "b") top = Math.max(0, top - room + 1);
@@ -243,14 +292,14 @@ async function view(t) {
     else if (str === "G") top = last;
     else if (["escape", "q", "v", "return", "enter", "left"].includes(k)) return true;
     render();
-  });
+  }, { mouse: true });
 }
 
 // opts.status(name, selected) labels a skill another one uses: "picked", "have" or "missing".
 async function pick(question, items, preset, opts = {}) {
   const on = new Set(preset);
   const real = items.filter((t) => !t.header);
-  let i = step(items, -1, 1), top = 0;
+  let i = step(items, -1, 1), top = 0, shown = 0;
   const nameW = Math.min(30, Math.max(...real.map((t) => t.name.length)) + 2);
   const render = () => {
     const width = Math.min(COLS() - 10, 80);
@@ -258,6 +307,7 @@ async function pick(question, items, preset, opts = {}) {
     const tall = Math.min(14, Math.max(2, ...real.map((t) => wrap(t.desc, width, Infinity).length)));
     const usesLine = opts.status && real.some((t) => t.uses && t.uses.length) ? 1 : 0;
     const room = Math.max(4, (out.rows || 24) - 10 - tall - usesLine);
+    shown = Math.min(room, items.length - top);
     if (i < top) top = Math.max(0, i - 1);
     if (i >= top + room) top = i - room + 1;
     const rows = items.slice(top, top + room).map((t, k) => {
@@ -289,15 +339,23 @@ async function pick(question, items, preset, opts = {}) {
       ...(usesLine ? [usesOf(cur)] : []),
       RAIL,
       `${RAIL}  ${ink.ok(String(on.size))} ${ink.dim(`of ${real.length} selected`)}`,
-      keyhints([["↑↓", "move"], ["space", "select"], ["v", "read SKILL.md"], ["a", "all"], ["n", "none"], ["enter", "confirm"], ["esc", "back"]]),
+      keyhints([["↑↓/wheel", "move"], ["space/click", "select"], ["v", "read SKILL.md"], ["a", "all"], ["n", "none"], ["enter", "confirm"], ["esc", "back"]]),
     ]);
   };
   let v;
   for (;;) {
     render();
     v = await keys((k, str) => {
-      if (k === "up" || k === "k") i = step(items, i, -1);
-      else if (k === "down" || k === "j") i = step(items, i, 1);
+      if (k === "up" || k === "k" || (k === "wheel" && str < 0)) i = step(items, i, -1);
+      else if (k === "down" || k === "j" || (k === "wheel" && str > 0)) i = step(items, i, 1);
+      else if (k === "click") {
+        // A click on a skill moves to it and ticks or unticks it. The list starts on the third line.
+        const at = top + str - 2;
+        if (str >= 2 && str - 2 < shown && items[at] && !items[at].header) {
+          i = at;
+          const n = items[at].name; on.has(n) ? on.delete(n) : on.add(n);
+        }
+      }
       else if (k === "space" || str === " ") { const n = items[i].name; on.has(n) ? on.delete(n) : on.add(n); }
       else if (k === "v" || k === "right") { if (items[i].dir) return { view: items[i] }; }
       else if (k === "a") real.forEach((t) => on.add(t.name));
@@ -305,7 +363,7 @@ async function pick(question, items, preset, opts = {}) {
       else if (k === "return" || k === "enter") return real.map((t) => t.name).filter((n) => on.has(n));
       else if (k === "escape" || k === "q") return null;
       render();
-    });
+    }, { mouse: true });
     if (v && v.view) { await view(v.view); continue; }
     break;
   }

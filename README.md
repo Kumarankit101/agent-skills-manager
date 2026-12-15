@@ -22,7 +22,8 @@ Type `skills` (no arguments) for the interactive menu:
   Re-link this project               after a clone, new worktree or new machine
   Exit
 
-Esc goes back one step from anywhere, including while typing.
+Esc goes back one step from anywhere, including while typing. The mouse works in menus and
+checklists: the wheel moves, a click selects (in a checklist, ticks or unticks).
 ```
 
 In a skill checklist, the whole description of the skill under the cursor is shown below the list; press v (or →) to read its full SKILL.md before choosing or importing it.

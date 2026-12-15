@@ -32,7 +32,6 @@ How to create or improve an agent skill (a folder with a SKILL.md). Use this whe
 
 - path: skill-writer/SKILL.md
 - invoked: by the agent when the task matches the description, or /skill-writer
-- points to: /code-review
 - pointed to by: /ask-skills
 - added: 2026-12-15
 - used in projects: none
@@ -770,7 +769,7 @@ Review the changes since a fixed point (commit, branch, tag, or merge-base) alon
 - invoked: by the agent when the task matches the description, or /code-review
 - files: agents/openai.yaml
 - points to: /setup-matt-pocock-skills
-- pointed to by: /skill-writer, /implement, /implement-spec, /tdd
+- pointed to by: /implement, /implement-spec, /tdd
 - from: https://github.com/mattpocock/skills/tree/main/skills/engineering/code-review (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
 - used in projects: none
