@@ -12,6 +12,7 @@ Type `skills` (no arguments) for the interactive menu:
 ? What do you want to do?
 ❯ Choose skills for this project     ↑↓ move, space select, enter confirm
   Manage my library
+      ↻ Check for updates            skills imported from GitHub: what changed upstream
       ✚ Create a new skill           ✦ with an AI agent (Claude Code / Codex): describe it or give a link
                                      ⇣ import from GitHub: pick skills from a repo, copied with SOURCE.md
                                      ✎ blank template: write it yourself
@@ -31,6 +32,13 @@ what the skill under the cursor uses: ✓ picked or already there, ✗ missing. 
 uses skills you don't have (when importing) or haven't turned on (in a project), you are
 asked whether to add them: just those, the whole chain, or nothing. A link to one folder of
 a repo still finds the skills it uses elsewhere in that repo.
+
+**Check for updates** (in Manage my library) compares every skill imported from GitHub with
+the repo today. It shows which changed upstream, and which you changed yourself too (those
+are not ticked: updating replaces your changes, which stay in the history). A skill only you
+changed counts as up to date and is never touched. Updated skills keep their name and
+folder here, so projects using them get the new version at once. New scripts are flagged,
+and skills in those repos you never imported (and never deleted) are listed.
 
 A GitHub import clones the repo into a temporary folder, copies only the skills you pick, and deletes the clone when it finishes, even if you go back or it fails. Each imported skill keeps a SOURCE.md with the link and commit it came from.
 

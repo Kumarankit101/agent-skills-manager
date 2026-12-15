@@ -687,6 +687,131 @@ async function importFromGitHub(proj, agents) {
   }
 }
 
+// ---------- updates from GitHub ----------
+// A skill's files as { relative path: text }, without SOURCE.md. The name: line of SKILL.md
+// is blanked, so a skill renamed in the library still compares equal.
+function readTree(dir) {
+  const files = {};
+  const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+    if (e.name === ".git" || e.name === ".DS_Store") continue;
+    const p = path.join(d, e.name);
+    if (e.isDirectory()) walk(p); else files[path.relative(dir, p)] = fs.readFileSync(p, "latin1");
+  } };
+  try { walk(dir); } catch {}
+  delete files["SOURCE.md"];
+  if (files["SKILL.md"]) files["SKILL.md"] = files["SKILL.md"].replace(/^name:.*$/m, "name:");
+  return files;
+}
+const sameTree = (a, b) => { const k = Object.keys(a); return k.length === Object.keys(b).length && k.every((x) => a[x] === b[x]); };
+// The skill as it was when last imported or updated, from the library's own history
+// (following renames and moves). null if the history doesn't have it.
+function importedTree(dir) {
+  const rel = path.relative(LIB, path.join(dir, "SKILL.md"));
+  const r = spawnSync("git", ["-C", LIB, "log", "--follow", "--name-only", "--format=@%H%x09%s", "--", rel], { encoding: "utf8" });
+  let hash = null, subject = "";
+  for (const l of (r.stdout || "").split("\n")) {
+    if (l.startsWith("@")) { [hash, subject] = l.slice(1).split("\t"); continue; }
+    if (!l.trim() || !hash) continue;
+    const old = path.dirname(l.trim());
+    const names = subject.split(": ")[0].split(", ");
+    if (/: (imported|updated) from /.test(subject) && names.includes(path.basename(old))) {
+      const ls = spawnSync("git", ["-C", LIB, "ls-tree", "-r", "--name-only", hash, "--", old + "/"], { encoding: "utf8" });
+      const files = {};
+      for (const f of ls.stdout.split("\n").filter(Boolean)) {
+        files[path.relative(old, f)] = spawnSync("git", ["-C", LIB, "show", `${hash}:${f}`], { encoding: "latin1", maxBuffer: 64 << 20 }).stdout;
+      }
+      delete files["SOURCE.md"];
+      if (files["SKILL.md"]) files["SKILL.md"] = files["SKILL.md"].replace(/^name:.*$/m, "name:");
+      return files;
+    }
+    hash = null;
+  }
+  return null;
+}
+// Every skill imported from GitHub: { name, dir, url, owner, repo, branch, sub, commit }.
+function imported() {
+  return library().flatMap((t) => {
+    let text = "";
+    try { text = fs.readFileSync(path.join(t.dir, "SOURCE.md"), "utf8"); } catch { return []; }
+    const m = text.match(/https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/tree\/([^/\s]+)\/(\S*?) at commit (\w+)/);
+    return m ? [{ ...t, url: m[0].split(" at ")[0], owner: m[1], repo: m[2], branch: m[3], sub: m[4], commit: m[5] }] : [];
+  });
+}
+
+async function checkUpdates() {
+  const list = imported();
+  if (!list.length) { out.write(`${RAIL}  ${ink.dim("No skill here was imported from GitHub.")}\n`); return; }
+  const repos = new Map();
+  for (const t of list) { const k = `${t.owner}/${t.repo}@${t.branch}`; repos.set(k, [...(repos.get(k) || []), t]); }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "skills-update-"));
+  const rows = []; // { t, state: same|update|gone, edited, upstream dir, newCommit }
+  const newer = []; // skills in those repos you never imported
+  try {
+    let n = 0;
+    for (const [key, skills] of repos) {
+      const { owner, repo, branch } = skills[0];
+      const url = `https://github.com/${owner}/${repo}.git`;
+      out.write(`${RAIL}  ${ink.dim(`Checking ${owner}/${repo}${branch === "HEAD" ? "" : ` (${branch})`}…`)}\n`);
+      const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+      const ls = spawnSync("git", ["ls-remote", url, branch === "HEAD" ? "HEAD" : `refs/heads/${branch}`], { encoding: "utf8", env });
+      const head = (ls.stdout || "").split(/\s/)[0];
+      if (ls.status !== 0 || !head) { out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft(`Could not reach ${owner}/${repo} (private, moved, or no network).`)}\n`); continue; }
+      if (skills.every((t) => head.startsWith(t.commit))) { skills.forEach((t) => rows.push({ t, state: "same" })); continue; }
+      const dest = path.join(tmp, String(n++));
+      const cl = spawnSync("git", ["clone", "--depth", "1", "--quiet", ...(branch === "HEAD" ? [] : ["--branch", branch]), url, dest], { encoding: "utf8", env });
+      if (cl.status !== 0) { out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft(`Could not download ${owner}/${repo}.`)}\n`); continue; }
+      const newCommit = head.slice(0, 7);
+      for (const t of skills) {
+        const up = path.join(dest, t.sub);
+        if (!fs.existsSync(path.join(up, "SKILL.md"))) { rows.push({ t, state: "gone" }); continue; }
+        const was = importedTree(t.dir), now = readTree(t.dir), theirs = readTree(up);
+        const changed = !sameTree(was || now, theirs);
+        rows.push({ t, state: changed ? "update" : "same", edited: was ? !sameTree(was, now) : false, up, newCommit, newDesc: readDesc(fs.readFileSync(path.join(up, "SKILL.md"), "utf8")) });
+      }
+      const have = new Set(skills.map((t) => t.sub));
+      // Not suggested: skills you have, and skills you deleted from the library.
+      const deleted = spawnSync("git", ["-C", LIB, "log", "--diff-filter=D", "--name-only", "--format=", "--", "*SKILL.md", "SKILL.md"], { encoding: "utf8" }).stdout
+        .split("\n").filter(Boolean).map((f) => path.basename(path.dirname(f)));
+      const mine = new Set([...library().map((t) => t.name), ...deleted]);
+      for (const d of findSkills(dest)) {
+        const sub = path.relative(dest, d.dir);
+        if (!have.has(sub) && !mine.has(d.name)) newer.push(`${owner}/${repo}: ${d.name}`);
+      }
+    }
+    const ups = rows.filter((r) => r.state === "update"), gone = rows.filter((r) => r.state === "gone");
+    const same = rows.filter((r) => r.state === "same").length;
+    out.write("\n" + box([
+      `${ink.ok("✓")} ${ink.soft(`${same} up to date`)}`,
+      ...ups.map((r) => `${ink.accent("↑")} ${ink.soft(pad(r.t.name, 24))}${ink.dim(`${r.t.commit} → ${r.newCommit}`)}${r.edited ? ink.warn("  you changed it too") : ""}`),
+      ...gone.map((r) => `${ink.bad("✗")} ${ink.soft(pad(r.t.name, 24))}${ink.dim("no longer in the repo; yours is kept")}`),
+      ...(newer.length ? ["", ink.dim(`${newer.length} skill${newer.length > 1 ? "s" : ""} in these repos you haven't imported: ${newer.slice(0, 6).map((x) => x.split(": ")[1]).join(", ")}${newer.length > 6 ? "…" : ""}`)] : []),
+    ], { title: bold("Updates from GitHub"), width: Math.min(COLS() - 2, 84) }).map((l) => "   " + l).join("\n") + "\n\n");
+    if (!ups.length) return;
+    // Pick which to update. The detail pane shows the new description; v reads the new SKILL.md.
+    const items = grouped(ups.map((r) => ({ name: r.t.name, group: r.t.group, dir: r.up,
+      desc: `${r.edited ? "You changed this skill: updating replaces your changes (they stay in the library's history). " : ""}New version: ${r.newDesc}` })));
+    const chosen = await pick("Which skills should be updated?", items, ups.filter((r) => !r.edited).map((r) => r.t.name));
+    if (!chosen || !chosen.length) return;
+    for (const name of chosen) {
+      const r = ups.find((x) => x.t.name === name);
+      for (const e of fs.readdirSync(r.t.dir)) fs.rmSync(path.join(r.t.dir, e), { recursive: true, force: true });
+      fs.cpSync(r.up, r.t.dir, { recursive: true, filter: (x) => !x.split(path.sep).includes(".git") });
+      setFrontmatter(path.join(r.t.dir, "SKILL.md"), "name", name); // keeps a name you gave it
+      fs.writeFileSync(path.join(r.t.dir, "SOURCE.md"),
+        `Imported from ${r.t.url.replace(/\/tree\/[^/]+\//, `/tree/${r.t.branch}/`)} at commit ${r.newCommit} on ${new Date().toLocaleDateString("en-CA")}.\n`);
+      const scripts = Object.keys(readTree(r.t.dir)).filter((f) => /\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl|ps1)$/i.test(f));
+      const before = Object.keys(importedTree(r.t.dir) || {});
+      const fresh = scripts.filter((f) => !before.includes(f));
+      out.write(`${ink.ok("✔")}  ${ink.soft(`Updated ${name}`)} ${ink.dim(`to ${r.newCommit} · every project using it has the new version`)}\n`);
+      if (fresh.length) out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft(`New scripts an agent may run: ${fresh.join(", ")}. Read them first.`)}\n`);
+    }
+    const byRepo = [...new Set(chosen.map((n) => { const t = ups.find((x) => x.t.name === n).t; return `${t.owner}/${t.repo}@${ups.find((x) => x.t.name === n).newCommit}`; }))];
+    saveHistory(`${chosen.join(", ")}: updated from ${byRepo.join(", ")}`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
 async function createBlank(proj) {
   out.write(`${RAIL}  ${ink.dim("A skill is a folder with a SKILL.md. Name it after the job it does, like")} ${ink.accent2("code-review")}${ink.dim(".")}\n${RAIL}\n`);
   const name = await ask("Skill name", {
@@ -941,6 +1066,7 @@ async function manageLibrary(proj) {
     const uses = Object.fromEntries(items.map((t) => [t.name, usedBy(t.name).length]));
     const v = await choose(`Your library ${ink.dim(`· ${items.length} skills · pick one to manage`)}`, [
       { icon: "✚", label: "Create a new skill", value: "\0create", hint: "with an AI agent, from GitHub, or blank" },
+      { icon: "↻", label: "Check for updates", value: "\0updates", hint: "skills imported from GitHub" },
       ...grouped(items.map((t) => ({
         group: t.group,
         icon: uses[t.name] ? "■" : "□",
@@ -952,6 +1078,7 @@ async function manageLibrary(proj) {
     ]);
     if (v === null || v === "back") return;
     if (v === "\0create") { await createSkill(proj); out.write("\n"); continue; }
+    if (v === "\0updates") { await checkUpdates(); out.write("\n"); continue; }
     await manageSkill(v, proj);
   }
 }
