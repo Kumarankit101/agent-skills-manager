@@ -253,7 +253,6 @@ async function pick(question, items, preset, opts = {}) {
   let i = step(items, -1, 1), top = 0;
   const nameW = Math.min(30, Math.max(...real.map((t) => t.name.length)) + 2);
   const render = () => {
-    const descW = Math.max(10, COLS() - nameW - 12);
     const width = Math.min(COLS() - 10, 80);
     // The whole description of the current skill. Its height is fixed (the longest one) so the list doesn't jump.
     const tall = Math.min(14, Math.max(2, ...real.map((t) => wrap(t.desc, width, Infinity).length)));
@@ -266,7 +265,7 @@ async function pick(question, items, preset, opts = {}) {
       const at = top + k === i, sel = on.has(t.name);
       const box = sel ? ink.ok("■") : ink.dim("□");
       const name = at ? bold(ink.accent2(pad(t.name, nameW))) : sel ? ink.soft(pad(t.name, nameW)) : ink.dim(pad(t.name, nameW));
-      return `${RAIL} ${at ? ink.accent("❯") : " "} ${box}  ${name}${ink.faint(fit(t.desc, descW))}`;
+      return `${RAIL} ${at ? ink.accent("❯") : " "} ${box}  ${name}`; // the description is shown below, for the skill under the cursor only
     });
     const cur = items[i];
     const detail = wrap(cur.desc, width, tall);
