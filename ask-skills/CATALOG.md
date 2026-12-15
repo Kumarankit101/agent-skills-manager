@@ -12,8 +12,7 @@ Explains the skills in the user's personal skill library (~/agent-skills). Which
 
 - path: ask-skills/SKILL.md
 - invoked: by the agent when the task matches the description, or /ask-skills
-- files: FLOWS.md
-- points to: /skill-writer, /ask-matt
+- files: CATALOG.md, FLOWS.md
 - added: 2026-12-15
 - used in projects: none
 
@@ -32,8 +31,6 @@ How to create or improve an agent skill (a folder with a SKILL.md). Use this whe
 
 - path: skill-writer/SKILL.md
 - invoked: by the agent when the task matches the description, or /skill-writer
-- points to: /code-review
-- pointed to by: /ask-skills
 - added: 2026-12-15
 - used in projects: none
 
@@ -46,8 +43,7 @@ Ask which skill or flow fits your situation. A router over the skills in this re
 - path: mattpocock/skills/engineering/ask-matt/SKILL.md
 - invoked: only when the user types /ask-matt
 - files: PHASE-BOUNDARIES.md, agents/openai.yaml
-- points to: /code-review, /codebase-design, /diagnosing-bugs, /domain-modeling, /grill-with-docs, /implement, /implement-spec, /improve-codebase-architecture, /pr, /prototype, /research, /retro, /setup-matt-pocock-skills, /tdd, /to-spec, /to-tickets, /triage, /wayfinder, /wizard, /grill-me, /grilling, /handoff, /teach, /to-questionnaire, /wait-what, /writing-for-agents
-- pointed to by: /ask-skills
+- points to: /grill-with-docs, /grill-me, /grilling, /handoff, /prototype, /to-spec, /to-tickets, /implement, /implement-spec, /tdd, /code-review, /pr, /retro, /triage, /diagnosing-bugs, /improve-codebase-architecture, /wayfinder, /codebase-design, /domain-modeling, /research, /to-questionnaire, /wizard, /wait-what, /teach, /writing-for-agents, /setup-matt-pocock-skills
 - from: https://github.com/mattpocock/skills/tree/main/skills/engineering/ask-matt (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
 - used in projects: none
@@ -60,7 +56,7 @@ Review the changes since a fixed point (commit, branch, tag, or merge-base) alon
 - invoked: by the agent when the task matches the description, or /code-review
 - files: agents/openai.yaml
 - points to: /setup-matt-pocock-skills
-- pointed to by: /skill-writer, /ask-matt, /implement, /implement-spec, /tdd
+- pointed to by: /ask-matt
 - from: https://github.com/mattpocock/skills/tree/main/skills/engineering/code-review (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
 - used in projects: none
@@ -72,7 +68,7 @@ Shared vocabulary for designing deep modules. Use when the user wants to design 
 - path: mattpocock/skills/engineering/codebase-design/SKILL.md
 - invoked: by the agent when the task matches the description, or /codebase-design
 - files: DEEPENING.md, DESIGN-IT-TWICE.md, agents/openai.yaml
-- pointed to by: /ask-matt, /improve-codebase-architecture, /tdd, /setup-ts-deep-modules
+- pointed to by: /ask-matt
 - from: https://github.com/mattpocock/skills/tree/main/skills/engineering/codebase-design (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
 - used in projects: none
@@ -97,7 +93,7 @@ Build and sharpen a project's domain model. Use when discussing codebase termino
 - path: mattpocock/skills/engineering/domain-modeling/SKILL.md
 - invoked: by the agent when the task matches the description, or /domain-modeling
 - files: ADR-FORMAT.md, GLOSSARY-FORMAT.md, agents/openai.yaml
-- pointed to by: /ask-matt, /grill-with-docs, /improve-codebase-architecture, /triage, /wayfinder
+- pointed to by: /ask-matt
 - from: https://github.com/mattpocock/skills/tree/main/skills/engineering/domain-modeling (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
 - used in projects: none
@@ -109,7 +105,6 @@ A relentless interview to sharpen a plan or design, which also creates docs (ADR
 - path: mattpocock/skills/engineering/grill-with-docs/SKILL.md
 - invoked: only when the user types /grill-with-docs
 - files: agents/openai.yaml
-- points to: /domain-modeling, /grilling
 - pointed to by: /ask-matt
 - from: https://github.com/mattpocock/skills/tree/main/skills/engineering/grill-with-docs (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
@@ -122,7 +117,6 @@ Implement a piece of work based on a spec or set of tickets.
 - path: mattpocock/skills/engineering/implement/SKILL.md
 - invoked: only when the user types /implement
 - files: agents/openai.yaml
-- points to: /code-review, /tdd
 - pointed to by: /ask-matt
 - from: https://github.com/mattpocock/skills/tree/main/skills/engineering/implement (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
@@ -135,8 +129,8 @@ Implement the result of /to-spec and /to-tickets in code.
 - path: mattpocock/skills/engineering/implement-spec/SKILL.md
 - invoked: only when the user types /implement-spec
 - files: agents/openai.yaml
-- points to: /code-review, /setup-matt-pocock-skills, /tdd
-- pointed to by: /ask-matt, /chief-of-staff
+- points to: /setup-matt-pocock-skills
+- pointed to by: /ask-matt
 - from: https://github.com/mattpocock/skills/tree/main/skills/engineering/implement-spec (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
 - used in projects: none
@@ -148,7 +142,6 @@ Scan a codebase for deepening opportunities, present them as a visual HTML repor
 - path: mattpocock/skills/engineering/improve-codebase-architecture/SKILL.md
 - invoked: only when the user types /improve-codebase-architecture
 - files: HTML-REPORT.md, agents/openai.yaml
-- points to: /codebase-design, /domain-modeling, /grilling
 - pointed to by: /ask-matt
 - from: https://github.com/mattpocock/skills/tree/main/skills/engineering/improve-codebase-architecture (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
@@ -161,7 +154,7 @@ Use when writing a PR body.
 - path: mattpocock/skills/engineering/pr/SKILL.md
 - invoked: by the agent when the task matches the description, or /pr
 - files: CREDITS.md, agents/openai.yaml
-- pointed to by: /ask-matt, /setup-matt-pocock-skills
+- pointed to by: /ask-matt
 - from: https://github.com/mattpocock/skills/tree/main/skills/engineering/pr (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
 - used in projects: none
@@ -173,7 +166,7 @@ Build a throwaway prototype to answer a design question. Use when the user wants
 - path: mattpocock/skills/engineering/prototype/SKILL.md
 - invoked: by the agent when the task matches the description, or /prototype
 - files: LOGIC.md, UI.md, agents/openai.yaml
-- pointed to by: /ask-matt, /wayfinder
+- pointed to by: /ask-matt
 - from: https://github.com/mattpocock/skills/tree/main/skills/engineering/prototype (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
 - used in projects: none
@@ -185,7 +178,7 @@ Investigate a question against high-trust primary sources and capture the findin
 - path: mattpocock/skills/engineering/research/SKILL.md
 - invoked: by the agent when the task matches the description, or /research
 - files: agents/openai.yaml
-- pointed to by: /ask-matt, /wayfinder
+- pointed to by: /ask-matt
 - from: https://github.com/mattpocock/skills/tree/main/skills/engineering/research (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
 - used in projects: none
@@ -197,8 +190,7 @@ Conduct a retrospective on a coding session.
 - path: mattpocock/skills/engineering/retro/SKILL.md
 - invoked: only when the user types /retro
 - files: agents/openai.yaml
-- points to: /writing-for-agents
-- pointed to by: /ask-matt, /chief-of-staff
+- pointed to by: /ask-matt
 - from: https://github.com/mattpocock/skills/tree/main/skills/engineering/retro (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
 - used in projects: none
@@ -210,7 +202,6 @@ Configure this repo for the engineering skills: set up its issue tracker, triage
 - path: mattpocock/skills/engineering/setup-matt-pocock-skills/SKILL.md
 - invoked: only when the user types /setup-matt-pocock-skills
 - files: agents/openai.yaml, domain.md, issue-tracker-github.md, issue-tracker-gitlab.md, issue-tracker-local.md, triage-labels.md
-- points to: /pr, /to-spec, /to-tickets, /triage
 - pointed to by: /ask-matt, /code-review, /implement-spec, /to-spec, /to-tickets, /triage, /wayfinder
 - from: https://github.com/mattpocock/skills/tree/main/skills/engineering/setup-matt-pocock-skills (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
@@ -223,8 +214,7 @@ Test-driven development. Use when the user wants to build features or fix bugs t
 - path: mattpocock/skills/engineering/tdd/SKILL.md
 - invoked: by the agent when the task matches the description, or /tdd
 - files: agents/openai.yaml, mocking.md, tests.md
-- points to: /code-review, /codebase-design
-- pointed to by: /ask-matt, /implement, /implement-spec
+- pointed to by: /ask-matt
 - from: https://github.com/mattpocock/skills/tree/main/skills/engineering/tdd (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
 - used in projects: none
@@ -237,7 +227,7 @@ Turn the current conversation into a spec and publish it to the project issue tr
 - invoked: only when the user types /to-spec
 - files: agents/openai.yaml
 - points to: /setup-matt-pocock-skills
-- pointed to by: /ask-matt, /setup-matt-pocock-skills, /chief-of-staff
+- pointed to by: /ask-matt
 - from: https://github.com/mattpocock/skills/tree/main/skills/engineering/to-spec (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
 - used in projects: none
@@ -250,7 +240,7 @@ Break a plan, spec, or the current conversation into a set of tracer-bullet tick
 - invoked: only when the user types /to-tickets
 - files: agents/openai.yaml
 - points to: /setup-matt-pocock-skills
-- pointed to by: /ask-matt, /setup-matt-pocock-skills, /chief-of-staff
+- pointed to by: /ask-matt
 - from: https://github.com/mattpocock/skills/tree/main/skills/engineering/to-tickets (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
 - used in projects: none
@@ -262,8 +252,8 @@ Move issues and external PRs through a state machine of triage roles, categorise
 - path: mattpocock/skills/engineering/triage/SKILL.md
 - invoked: only when the user types /triage
 - files: AGENT-BRIEF.md, OUT-OF-SCOPE.md, agents/openai.yaml
-- points to: /domain-modeling, /setup-matt-pocock-skills, /grilling
-- pointed to by: /ask-matt, /setup-matt-pocock-skills
+- points to: /setup-matt-pocock-skills
+- pointed to by: /ask-matt
 - from: https://github.com/mattpocock/skills/tree/main/skills/engineering/triage (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
 - used in projects: none
@@ -275,7 +265,7 @@ Plan a huge chunk of work (more than one agent session can hold) as a shared map
 - path: mattpocock/skills/engineering/wayfinder/SKILL.md
 - invoked: only when the user types /wayfinder
 - files: agents/openai.yaml
-- points to: /domain-modeling, /prototype, /research, /setup-matt-pocock-skills, /grilling
+- points to: /setup-matt-pocock-skills
 - pointed to by: /ask-matt
 - from: https://github.com/mattpocock/skills/tree/main/skills/engineering/wayfinder (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
@@ -303,7 +293,6 @@ Delegate the work to fresh subagents and remember what it taught you in a dated 
 - path: mattpocock/skills/in-progress/chief-of-staff/SKILL.md
 - invoked: only when the user types /chief-of-staff
 - files: agents/openai.yaml
-- points to: /implement-spec, /retro, /to-spec, /to-tickets, /writing-for-agents
 - from: https://github.com/mattpocock/skills/tree/main/skills/in-progress/chief-of-staff (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
 - used in projects: none
@@ -350,7 +339,6 @@ Wire dependency-cruiser into a TypeScript repo so each package is a deep module,
 - invoked: only when the user types /setup-ts-deep-modules
 - files: agents/openai.yaml, dependency-cruiser.config.cjs
 - runs scripts: dependency-cruiser.config.cjs
-- points to: /codebase-design
 - from: https://github.com/mattpocock/skills/tree/main/skills/in-progress/setup-ts-deep-modules (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
 - used in projects: none
@@ -444,7 +432,6 @@ A relentless interview to sharpen a plan or design.
 - path: mattpocock/skills/productivity/grill-me/SKILL.md
 - invoked: only when the user types /grill-me
 - files: agents/openai.yaml
-- points to: /grilling
 - pointed to by: /ask-matt
 - from: https://github.com/mattpocock/skills/tree/main/skills/productivity/grill-me (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
@@ -457,7 +444,7 @@ Grill the user relentlessly about a plan, decision, or idea. Use when the user w
 - path: mattpocock/skills/productivity/grilling/SKILL.md
 - invoked: by the agent when the task matches the description, or /grilling
 - files: agents/openai.yaml
-- pointed to by: /ask-matt, /grill-with-docs, /improve-codebase-architecture, /triage, /wayfinder, /loop-me, /grill-me
+- pointed to by: /ask-matt, /loop-me
 - from: https://github.com/mattpocock/skills/tree/main/skills/productivity/grilling (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
 - used in projects: test
@@ -517,7 +504,7 @@ Writing documents for agents. Use when creating or editing skills, or modifying 
 - path: mattpocock/skills/productivity/writing-for-agents/SKILL.md
 - invoked: by the agent when the task matches the description, or /writing-for-agents
 - files: SKILL-MECHANICS.md, agents/openai.yaml
-- pointed to by: /ask-matt, /retro, /chief-of-staff
+- pointed to by: /ask-matt
 - from: https://github.com/mattpocock/skills/tree/main/skills/productivity/writing-for-agents (commit 665a2d0, imported 2026-12-15)
 - added: 2026-12-15
 - used in projects: none
