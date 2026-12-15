@@ -246,7 +246,8 @@ async function view(t) {
   });
 }
 
-async function pick(question, items, preset) {
+// opts.status(name, selected) labels a skill another one uses: "picked", "have" or "missing".
+async function pick(question, items, preset, opts = {}) {
   const on = new Set(preset);
   const real = items.filter((t) => !t.header);
   let i = step(items, -1, 1), top = 0;
@@ -256,7 +257,8 @@ async function pick(question, items, preset) {
     const width = Math.min(COLS() - 10, 80);
     // The whole description of the current skill. Its height is fixed (the longest one) so the list doesn't jump.
     const tall = Math.min(14, Math.max(2, ...real.map((t) => wrap(t.desc, width, Infinity).length)));
-    const room = Math.max(4, (out.rows || 24) - 10 - tall);
+    const usesLine = opts.status && real.some((t) => t.uses && t.uses.length) ? 1 : 0;
+    const room = Math.max(4, (out.rows || 24) - 10 - tall - usesLine);
     if (i < top) top = Math.max(0, i - 1);
     if (i >= top + room) top = i - room + 1;
     const rows = items.slice(top, top + room).map((t, k) => {
@@ -268,6 +270,14 @@ async function pick(question, items, preset) {
     });
     const cur = items[i];
     const detail = wrap(cur.desc, width, tall);
+    const usesOf = (t) => {
+      if (!t.uses || !t.uses.length) return `${RAIL}  ${ink.accent("▍")} ${ink.dim("uses no other skill")}`;
+      const parts = t.uses.map((u) => {
+        const st = opts.status(u, on);
+        return st === "picked" ? `${ink.ok("✓")} ${ink.soft(u)}` : st === "have" ? `${ink.ok("✓")} ${ink.dim(u + " (have)")}` : `${ink.warn("✗")} ${ink.warn(u)}`;
+      });
+      return `${RAIL}  ${ink.accent("▍")} ${ink.dim("uses")} ${parts.join(ink.faint("  "))}`;
+    };
     const more = items.length > room ? ink.dim(`   ${top + 1}–${Math.min(top + room, items.length)} of ${items.length}`) : "";
     draw([
       Q(question),
@@ -277,6 +287,7 @@ async function pick(question, items, preset) {
       `${RAIL}  ${ink.accent("▍")} ${bold(cur.name)}`,
       ...detail.map((d) => `${RAIL}  ${ink.accent("▍")} ${ink.soft(d)}`),
       ...Array(tall - detail.length).fill(RAIL),
+      ...(usesLine ? [usesOf(cur)] : []),
       RAIL,
       `${RAIL}  ${ink.ok(String(on.size))} ${ink.dim(`of ${real.length} selected`)}`,
       keyhints([["↑↓", "move"], ["space", "select"], ["v", "read SKILL.md"], ["a", "all"], ["n", "none"], ["enter", "confirm"], ["esc", "back"]]),
@@ -377,8 +388,31 @@ async function chooseForProject(proj) {
   const items = library();
   if (!items.length) { out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft("Your library is empty. Create a skill first.")}\n`); return; }
   const before = selected();
-  const after = await pick(`Which skills should ${proj} use?`, grouped(items), before);
+  const names = new Set(items.map((t) => t.name));
+  for (const t of items) { try { t.uses = refsOf(fs.readFileSync(path.join(t.dir, "SKILL.md"), "utf8"), names, t.name); } catch { t.uses = []; } }
+  let after = await pick(`Which skills should ${proj} use?`, grouped(items), before, { status: (u, on) => (on.has(u) ? "picked" : "missing") });
   if (after === null) return;
+  // Skills the chosen ones use that are not on here: offer to turn them on too.
+  const direct = missingDeps(after, items, new Set(), false);
+  if (direct.length) {
+    const all = missingDeps(after, items, new Set());
+    const deeper = all.filter((u) => !direct.includes(u));
+    const w = Math.min(COLS() - 8, 84);
+    const lines = after.map((n) => items.find((t) => t.name === n))
+      .filter((t) => t.uses.some((u) => direct.includes(u)))
+      .flatMap((t) => listLines(`${t.name} uses `, t.uses.filter((u) => direct.includes(u)), w, ink.warn));
+    if (deeper.length) lines.push("", ...listLines("and those use ", deeper, w, ink.warn));
+    out.write("\n" + box(lines, { title: bold(`Uses skills not on in ${proj}`), width: w + 4 }).map((l) => "   " + l).join("\n") + "\n");
+    const c = await choose("Turn on the skills they use too?", [
+      { icon: "+", label: `Yes, ${direct.length > 1 ? `these ${direct.length}` : direct[0]}`, value: "direct" },
+      deeper.length && { icon: "+", label: `Yes, and what those use (${all.length})`, value: "all" },
+      { icon: "−", label: "No, only what I picked", value: "skip" },
+      { icon: "←", label: "Cancel", value: "back" },
+    ].filter(Boolean));
+    if (c === null || c === "back") return;
+    if (c === "direct") after = [...after, ...direct];
+    if (c === "all") after = [...after, ...all];
+  }
   const added = after.filter((n) => !before.includes(n));
   const removed = before.filter((n) => !after.includes(n));
   if (!added.length && !removed.length) { out.write(`${RAIL}  ${ink.dim("No change.")}\n`); return; }
@@ -532,7 +566,7 @@ function findSkills(root) {
     const desc = readDesc(text);
     const files = fs.readdirSync(dir, { recursive: true }).filter((f) => !String(f).startsWith(".") && fs.statSync(path.join(dir, f)).isFile());
     const scripts = files.filter((f) => /\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl|ps1|exe|bin)$/i.test(f) || /(^|\/)scripts\//.test(f));
-    return { dir, name, desc: `${desc}${scripts.length ? `  [${scripts.length} script${scripts.length > 1 ? "s" : ""}]` : ""}`, scripts };
+    return { dir, name, text, desc: `${desc}${scripts.length ? `  [${scripts.length} script${scripts.length > 1 ? "s" : ""}]` : ""}`, scripts };
   });
 }
 
@@ -552,7 +586,7 @@ async function importFromGitHub(proj, agents) {
       return;
     }
     const root = path.join(tmp, "repo", gh.sub);
-    const found = fs.existsSync(root) ? findSkills(root) : [];
+    let found = fs.existsSync(root) ? findSkills(root) : [];
     if (!found.length) {
       out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft("No SKILL.md in it, so there is nothing to copy as it is.")}\n`);
       if (agents.length && (await confirm("Ask an AI agent to turn it into a skill instead?"))) {
@@ -570,13 +604,45 @@ async function importFromGitHub(proj, agents) {
       if (rel[0] === "skills") rel = rel.slice(1);
       return [gh.owner, gh.repo, ...rel].map(slug).join("/");
     };
-    found.forEach((f) => { f.group = inRepo(f).join("/"); });
+    // Which other skills each one uses. A link to one folder of a repo still looks at the
+    // whole repo, since a skill often uses others next to it.
+    const whole = gh.sub ? findSkills(repoRoot) : found;
+    found = gh.sub ? whole.filter((w) => w.dir === root || w.dir.startsWith(root + path.sep)) : found;
+    if (!found.length) found = findSkills(root);
+    const have = new Set(library().map((t) => t.name));
+    const known = new Set([...whole.map((w) => w.name), ...have]);
+    for (const f of new Set([...whole, ...found])) { f.group = inRepo(f).join("/"); f.uses = refsOf(f.text, known, f.name); }
     found.sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name));
-    const chosen = await pick(`Which skills from ${gh.owner}/${gh.repo}?`, grouped(found), found.length === 1 ? [found[0].name] : []);
+    let chosen = await pick(`Which skills from ${gh.owner}/${gh.repo}?`, grouped(found), found.length === 1 ? [found[0].name] : [],
+      { status: (u, on) => (on.has(u) ? "picked" : have.has(u) ? "have" : "missing") });
     if (!chosen || !chosen.length) return;
+    // Skills they use that you neither picked nor have: offer to bring them too.
+    const direct = missingDeps(chosen, whole, have, false);
+    if (direct.length) {
+      const pool = [...whole, ...found];
+      const all = missingDeps(chosen, whole, have);
+      const deeper = all.filter((u) => !direct.includes(u));
+      const w = Math.min(COLS() - 8, 84);
+      const lines = chosen.map((n) => pool.find((x) => x.name === n))
+        .filter((f) => f.uses.some((u) => direct.includes(u)))
+        .flatMap((f) => listLines(`${f.name} uses `, f.uses.filter((u) => direct.includes(u)), w, ink.warn));
+      if (deeper.length) lines.push("", ...listLines("and those use ", deeper, w, ink.warn));
+      out.write("\n" + box(lines, { title: bold("Uses skills you don't have"), width: w + 4 }).map((l) => "   " + l).join("\n") + "\n");
+      const c = await choose(`Also import the skills they use?`, [
+        { icon: "+", label: `Yes, ${direct.length > 1 ? `these ${direct.length}` : direct[0]}`, value: "direct", hint: "the skills you picked use them" },
+        deeper.length && { icon: "+", label: `Yes, and what those use (${all.length})`, value: "all", hint: "the whole chain" },
+        { icon: "−", label: "No, only what I picked", value: "skip", hint: "they may point to skills you don't have" },
+        { icon: "←", label: "Cancel", value: "back" },
+      ].filter(Boolean));
+      if (c === null || c === "back") return;
+      const add = c === "direct" ? direct : c === "all" ? all : [];
+      for (const u of add) if (!found.some((f) => f.name === u)) found.push(pool.find((x) => x.name === u));
+      chosen = [...chosen, ...add];
+    }
+    const nw = Math.max(16, ...chosen.map((n) => n.length + 2));
     out.write("\n" + box(chosen.map((n) => {
       const f = found.find((x) => x.name === n);
-      return `${ink.soft(pad(n, 24))}${ink.dim("→ ")}${ink.accent2(destGroup(f) + "/")}${ink.dim(slug(n))}`;
+      return `${ink.soft(pad(n, nw))}${ink.dim("→ ")}${ink.accent2(destGroup(f) + "/")}${ink.dim(slug(n))}`;
     }), { title: bold("Will be copied to ~/agent-skills/"), width: Math.min(COLS() - 2, 90) }).map((l) => "   " + l).join("\n") + "\n\n");
     if (!(await confirm(`Import ${chosen.length === 1 ? "it" : `these ${chosen.length}`}?`))) return;
     const commit = spawnSync("git", ["-C", repoRoot, "rev-parse", "--short", "HEAD"], { encoding: "utf8" }).stdout.trim();
@@ -725,6 +791,40 @@ function updateProject(list, fn) {
 
 // Keep a history of the library, so a deleted or changed skill can be brought back.
 
+// The other skills (from names) that a SKILL.md refers to: /name, `name`, "name", **name**,
+// or a hyphenated name anywhere. A plain word like "triage" is not counted: too often it is
+// just the word.
+function refsOf(text, names, self) {
+  const body = text.replace(/^---\n[\s\S]*?\n---/, "");
+  return [...names].filter((n) => n !== self && new RegExp(
+    `(^|[^a-z0-9-])(/${n}|\`/?${n}\`|"/?${n}"|'/?${n}'|\\*\\*/?${n}\\*\\*${n.includes("-") ? `|${n}` : ""})(?![a-z0-9-])`).test(body));
+}
+// "label a, b, c" broken into lines of at most w characters, coloured.
+function listLines(label, list, w, colour) {
+  const lines = []; let cur = label;
+  for (const [k, x] of list.entries()) {
+    const piece = x + (k < list.length - 1 ? ", " : "");
+    if (cur.length + piece.length > w && cur.trim()) { lines.push(cur); cur = " ".repeat(label.length); }
+    cur += piece;
+  }
+  lines.push(cur);
+  return lines.map((l) => ink.dim(l.slice(0, label.length)) + colour(l.slice(label.length)));
+}
+// Every skill these names use, directly or through each other, that is not in `have`.
+function missingDeps(names, all, have, deep = true) {
+  const byName = new Map(all.map((t) => [t.name, t]));
+  const want = new Set(names), need = [];
+  const queue = [...names];
+  while (queue.length) {
+    const t = byName.get(queue.shift());
+    for (const u of (t && t.uses) || []) {
+      if (want.has(u) || have.has(u)) continue;
+      want.add(u); need.push(u); if (deep) queue.push(u);
+    }
+  }
+  return need;
+}
+
 // ---------- catalog ----------
 // A map of the whole library for the ask-skills skill: every skill with its description,
 // how it is invoked, its files, where it came from, the skills it points to, and the
@@ -758,11 +858,7 @@ function writeCatalog() {
     const text = fs.readFileSync(path.join(t.dir, "SKILL.md"), "utf8");
     const fm = (text.match(/^---\n([\s\S]*?)\n---/) || [, ""])[1];
     const manual = /^disable-model-invocation:\s*true\s*$/m.test(fm);
-    const body = text.slice(fm.length);
-    // Another skill named as /name, `name`, "name", **name**, or a hyphenated name anywhere.
-    // (A plain word like "triage" is not counted: it is too often just the word.)
-    const mentions = [...names].filter((n) => n !== t.name && new RegExp(
-      `(^|[^a-z0-9-])(/${n}|\`/?${n}\`|"/?${n}"|'/?${n}'|\\*\\*/?${n}\\*\\*${n.includes("-") ? `|${n}` : ""})(?![a-z0-9-])`).test(body));
+    const mentions = refsOf(text, names, t.name);
     let source = "";
     try {
       const m = fs.readFileSync(path.join(t.dir, "SOURCE.md"), "utf8").match(/(https:\/\/github\.com\/\S+) at commit (\w+) on ([\d-]+)/);
