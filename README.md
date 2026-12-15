@@ -40,6 +40,12 @@ changed counts as up to date and is never touched. Updated skills keep their nam
 folder here, so projects using them get the new version at once. New scripts are flagged,
 and skills in those repos you never imported (and never deleted) are listed.
 
+An import copies the skill's whole folder (references, scripts, assets, tests), byte for
+byte, with file permissions, so launchers stay executable. If the skill has no license of
+its own, the one above it in the repo (a plugin's, or the repo's) is kept in SOURCE.md. A
+skill with code gets a short summary: how many code files of which kinds (tests counted
+apart), which file it runs, and which web hosts its code mentions.
+
 A GitHub import clones the repo into a temporary folder, copies only the skills you pick, and deletes the clone when it finishes, even if you go back or it fails. Each imported skill keeps a SOURCE.md with the link and commit it came from.
 
 The same, without the menu (for scripts):

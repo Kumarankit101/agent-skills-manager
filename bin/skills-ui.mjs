@@ -551,6 +551,14 @@ function parseGitHub(link) {
   return { owner: m[1], repo: m[2], branch: m[3] || null, sub: (m[4] || "").replace(/\/SKILL\.md$/, "") };
 }
 
+// A file an agent could run: code by its extension, or any file marked executable.
+const CODE = /\.(sh|bash|zsh|fish|py|js|mjs|cjs|ts|mts|cts|tsx|jsx|rb|pl|php|lua|go|rs|java|kt|swift|c|cc|cpp|cs|ps1|bat|cmd|exe|bin|jar|wasm)$/i;
+function isCode(dir, f) {
+  if (CODE.test(f)) return true;
+  try { return (fs.statSync(path.join(dir, f)).mode & 0o111) !== 0; } catch { return false; }
+}
+const isTest = (f) => /(^|\/)(tests?|__tests__|spec|fixtures|corpus)\//.test(f) || /\.(test|spec)\.[a-z]+$/.test(f);
+
 function findSkills(root) {
   const found = [];
   const walk = (dir, depth) => {
@@ -566,9 +574,55 @@ function findSkills(root) {
     const name = ((text.match(/^name:\s*(.*)$/m) || [])[1] || path.basename(dir)).trim().replace(/^["']|["']$/g, "");
     const desc = readDesc(text);
     const files = fs.readdirSync(dir, { recursive: true }).filter((f) => !String(f).startsWith(".") && fs.statSync(path.join(dir, f)).isFile());
-    const scripts = files.filter((f) => /\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl|ps1|exe|bin)$/i.test(f) || /(^|\/)scripts\//.test(f));
-    return { dir, name, text, desc: `${desc}${scripts.length ? `  [${scripts.length} script${scripts.length > 1 ? "s" : ""}]` : ""}`, scripts };
+    const scripts = files.filter((f) => isCode(dir, f));
+    return { dir, name, text, desc: `${desc}${scripts.length ? `  [${scripts.length} code file${scripts.length > 1 ? "s" : ""}]` : ""}`, scripts };
   });
+}
+
+// What a skill's code amounts to, for the warning after import or update: how many files of
+// which kinds, its executables, and the web hosts its code mentions (it may download from them).
+function codeSummary(dir, scripts) {
+  if (!scripts.length) return null;
+  const kinds = {};
+  for (const f of scripts) { const e = path.extname(f).toLowerCase() || "launcher"; kinds[e] = (kinds[e] || 0) + 1; }
+  const tests = scripts.filter(isTest).length;
+  const exec = scripts.filter((f) => { try { return fs.statSync(path.join(dir, f)).mode & 0o111; } catch { return false; } })
+    .filter((f) => !isTest(f));
+  const hosts = new Set();
+  for (const f of scripts) {
+    if (isTest(f)) continue;
+    let text = "";
+    try { text = fs.readFileSync(path.join(dir, f), "utf8"); } catch { continue; }
+    for (const m of text.matchAll(/https?:\/\/([a-z0-9.-]+\.[a-z]{2,})/gi)) hosts.add(m[1].toLowerCase());
+  }
+  return {
+    kinds: Object.entries(kinds).sort((a, b) => b[1] - a[1]).map(([e, n]) => `${n} ${e}`).join(", "),
+    exec: exec.slice(0, 4), hosts: [...hosts].slice(0, 6), count: scripts.length, tests,
+  };
+}
+function warnCode(name, dir, scripts) {
+  const c = codeSummary(dir, scripts);
+  if (!c) return;
+  out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft(`${name} contains ${c.count} code file${c.count > 1 ? "s" : ""} an agent may run (${c.kinds})${c.tests ? `, ${c.tests} of them tests` : ""}.`)}\n`);
+  if (c.exec.length) out.write(`${RAIL}    ${ink.dim(`Runs: ${c.exec.join(", ")}`)}\n`);
+  if (c.hosts.length) out.write(`${RAIL}    ${ink.dim(`Its code mentions: ${c.hosts.join(", ")} (it may download from them)`)}\n`);
+  out.write(`${RAIL}    ${ink.dim(`Before using it: Manage my library → ${name} → Explain it, or read them (Show in Finder).`)}\n`);
+}
+// SOURCE.md: where the skill came from and, if the skill folder has no license of its own,
+// the license of the folder above it in the repo (a plugin's, or the repo's).
+function sourceText(url, commit, skillDir, repoRoot) {
+  let text = `Imported from ${url} at commit ${commit} on ${new Date().toLocaleDateString("en-CA")}.\n`;
+  const isLicense = (f) => /^(licen[cs]e|copying)(\.(md|txt))?$/i.test(f);
+  if (fs.readdirSync(skillDir).some(isLicense)) return text;
+  for (let d = path.dirname(skillDir); d.startsWith(repoRoot); d = path.dirname(d)) {
+    const f = fs.readdirSync(d).find(isLicense);
+    if (f) {
+      const lic = fs.readFileSync(path.join(d, f), "utf8").trim();
+      return text + `\nLicense, from ${path.relative(repoRoot, path.join(d, f)) || f} in that repository:\n\n${lic}\n`;
+    }
+    if (d === repoRoot) break;
+  }
+  return text;
 }
 
 async function importFromGitHub(proj, agents) {
@@ -674,11 +728,8 @@ async function importFromGitHub(proj, agents) {
       fs.cpSync(f.dir, dest, { recursive: true, filter: (x) => !x.split(path.sep).includes(".git") });
       if (target !== n) setFrontmatter(path.join(dest, "SKILL.md"), "name", target);
       fs.writeFileSync(path.join(dest, "SOURCE.md"),
-        `Imported from https://github.com/${gh.owner}/${gh.repo}/tree/${gh.branch || "HEAD"}/${path.relative(repoRoot, f.dir)} at commit ${commit} on ${new Date().toLocaleDateString("en-CA")}.\n`);
-      if (f.scripts.length) {
-        out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft(`${target} contains scripts an agent may run: ${f.scripts.slice(0, 4).join(", ")}${f.scripts.length > 4 ? "…" : ""}`)}\n`);
-        out.write(`${RAIL}    ${ink.dim("Read them before using it (Manage my library → Show in Finder).")}\n`);
-      }
+        sourceText(`https://github.com/${gh.owner}/${gh.repo}/tree/${gh.branch || "HEAD"}/${path.relative(repoRoot, f.dir)}`, commit, f.dir, repoRoot));
+      warnCode(target, dest, f.scripts);
       added.push(target);
     }
     await welcome(added, proj, `${updated.length === added.length ? "updated" : "imported"} from ${gh.owner}/${gh.repo}@${commit}`, updated);
@@ -716,9 +767,16 @@ function importedTree(dir) {
     const names = subject.split(": ")[0].split(", ");
     if (/: (imported|updated) from /.test(subject) && names.includes(path.basename(old))) {
       const ls = spawnSync("git", ["-C", LIB, "ls-tree", "-r", "--name-only", hash, "--", old + "/"], { encoding: "utf8" });
-      const files = {};
-      for (const f of ls.stdout.split("\n").filter(Boolean)) {
-        files[path.relative(old, f)] = spawnSync("git", ["-C", LIB, "show", `${hash}:${f}`], { encoding: "latin1", maxBuffer: 64 << 20 }).stdout;
+      // All files in one git call: cat-file --batch prints "<sha> blob <size>\n<bytes>\n" each.
+      const paths = ls.stdout.split("\n").filter(Boolean);
+      const cat = spawnSync("git", ["-C", LIB, "cat-file", "--batch"], { input: paths.map((f) => `${hash}:${f}\n`).join(""), maxBuffer: 256 << 20 });
+      const buf = cat.stdout, files = {};
+      let at = 0;
+      for (const f of paths) {
+        const nl = buf.indexOf(10, at);
+        const size = Number(buf.toString("latin1", at, nl).split(" ")[2]);
+        files[path.relative(old, f)] = buf.toString("latin1", nl + 1, nl + 1 + size);
+        at = nl + 1 + size + 1;
       }
       delete files["SOURCE.md"];
       if (files["SKILL.md"]) files["SKILL.md"] = files["SKILL.md"].replace(/^name:.*$/m, "name:");
@@ -766,16 +824,19 @@ async function checkUpdates() {
         if (!fs.existsSync(path.join(up, "SKILL.md"))) { rows.push({ t, state: "gone" }); continue; }
         const was = importedTree(t.dir), now = readTree(t.dir), theirs = readTree(up);
         const changed = !sameTree(was || now, theirs);
-        rows.push({ t, state: changed ? "update" : "same", edited: was ? !sameTree(was, now) : false, up, newCommit, newDesc: readDesc(fs.readFileSync(path.join(up, "SKILL.md"), "utf8")) });
+        rows.push({ t, state: changed ? "update" : "same", edited: was ? !sameTree(was, now) : false, up, root: dest, newCommit, newDesc: readDesc(fs.readFileSync(path.join(up, "SKILL.md"), "utf8")) });
       }
       const have = new Set(skills.map((t) => t.sub));
       // Not suggested: skills you have, and skills you deleted from the library.
       const deleted = spawnSync("git", ["-C", LIB, "log", "--diff-filter=D", "--name-only", "--format=", "--", "*SKILL.md", "SKILL.md"], { encoding: "utf8" }).stdout
         .split("\n").filter(Boolean).map((f) => path.basename(path.dirname(f)));
       const mine = new Set([...library().map((t) => t.name), ...deleted]);
+      // Only skills beside the ones you have (same folder in the repo): a big repo of many
+      // plugins would otherwise list everything in it.
+      const near = new Set(skills.map((t) => path.dirname(t.sub)));
       for (const d of findSkills(dest)) {
         const sub = path.relative(dest, d.dir);
-        if (!have.has(sub) && !mine.has(d.name)) newer.push(`${owner}/${repo}: ${d.name}`);
+        if (!have.has(sub) && !mine.has(d.name) && near.has(path.dirname(sub))) newer.push(`${owner}/${repo}: ${d.name}`);
       }
     }
     const ups = rows.filter((r) => r.state === "update"), gone = rows.filter((r) => r.state === "gone");
@@ -784,7 +845,7 @@ async function checkUpdates() {
       `${ink.ok("✓")} ${ink.soft(`${same} up to date`)}`,
       ...ups.map((r) => `${ink.accent("↑")} ${ink.soft(pad(r.t.name, 24))}${ink.dim(`${r.t.commit} → ${r.newCommit}`)}${r.edited ? ink.warn("  you changed it too") : ""}`),
       ...gone.map((r) => `${ink.bad("✗")} ${ink.soft(pad(r.t.name, 24))}${ink.dim("no longer in the repo; yours is kept")}`),
-      ...(newer.length ? ["", ink.dim(`${newer.length} skill${newer.length > 1 ? "s" : ""} in these repos you haven't imported: ${newer.slice(0, 6).map((x) => x.split(": ")[1]).join(", ")}${newer.length > 6 ? "…" : ""}`)] : []),
+      ...(newer.length ? ["", ...listLines(`New beside yours, not imported: `, [...newer.slice(0, 12).map((x) => x.split(": ")[1]), ...(newer.length > 12 ? [`and ${newer.length - 12} more`] : [])], Math.min(COLS() - 2, 84) - 4, ink.soft)] : []),
     ], { title: bold("Updates from GitHub"), width: Math.min(COLS() - 2, 84) }).map((l) => "   " + l).join("\n") + "\n\n");
     if (!ups.length) return;
     // Pick which to update. The detail pane shows the new description; v reads the new SKILL.md.
@@ -797,13 +858,12 @@ async function checkUpdates() {
       for (const e of fs.readdirSync(r.t.dir)) fs.rmSync(path.join(r.t.dir, e), { recursive: true, force: true });
       fs.cpSync(r.up, r.t.dir, { recursive: true, filter: (x) => !x.split(path.sep).includes(".git") });
       setFrontmatter(path.join(r.t.dir, "SKILL.md"), "name", name); // keeps a name you gave it
-      fs.writeFileSync(path.join(r.t.dir, "SOURCE.md"),
-        `Imported from ${r.t.url.replace(/\/tree\/[^/]+\//, `/tree/${r.t.branch}/`)} at commit ${r.newCommit} on ${new Date().toLocaleDateString("en-CA")}.\n`);
-      const scripts = Object.keys(readTree(r.t.dir)).filter((f) => /\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl|ps1)$/i.test(f));
+      fs.writeFileSync(path.join(r.t.dir, "SOURCE.md"), sourceText(r.t.url, r.newCommit, r.up, r.root));
+      const scripts = Object.keys(readTree(r.t.dir)).filter((f) => isCode(r.t.dir, f));
       const before = Object.keys(importedTree(r.t.dir) || {});
       const fresh = scripts.filter((f) => !before.includes(f));
       out.write(`${ink.ok("✔")}  ${ink.soft(`Updated ${name}`)} ${ink.dim(`to ${r.newCommit} · every project using it has the new version`)}\n`);
-      if (fresh.length) out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft(`New scripts an agent may run: ${fresh.join(", ")}. Read them first.`)}\n`);
+      if (fresh.length) out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft(`${fresh.length} new code file${fresh.length > 1 ? "s" : ""} an agent may run: ${fresh.slice(0, 4).join(", ")}${fresh.length > 4 ? "…" : ""}. Read them first.`)}\n`);
     }
     const byRepo = [...new Set(chosen.map((n) => { const t = ups.find((x) => x.t.name === n).t; return `${t.owner}/${t.repo}@${ups.find((x) => x.t.name === n).newCommit}`; }))];
     saveHistory(`${chosen.join(", ")}: updated from ${byRepo.join(", ")}`);
@@ -1002,7 +1062,7 @@ function writeCatalog() {
       if (m) source = `${m[1]} (commit ${m[2]}, imported ${m[3]})`;
     } catch {}
     const f = files(t.dir);
-    return { ...t, manual, mentions, source, files: f, scripts: f.filter((x) => /\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl)$/.test(x)),
+    return { ...t, manual, mentions, source, files: f, scripts: f.filter((x) => isCode(t.dir, x)),
       used: lists.filter((l) => l.names.includes(t.name)).map((l) => l.proj), added: added[t.dir] || new Date().toLocaleDateString("en-CA") };
   });
   const mentionedBy = {};
@@ -1024,7 +1084,10 @@ function writeCatalog() {
       linesOut.push(`- path: ${path.relative(LIB, t.dir)}/SKILL.md`);
       linesOut.push(`- invoked: ${t.manual ? `only when the user types /${t.name}` : "by the agent when the task matches the description, or /" + t.name}`);
       if (t.files.length) linesOut.push(`- files: ${t.files.slice(0, 12).join(", ")}${t.files.length > 12 ? `, and ${t.files.length - 12} more` : ""}`);
-      if (t.scripts.length) linesOut.push(`- runs scripts: ${t.scripts.join(", ")}`);
+      if (t.scripts.length) {
+        const main = t.scripts.filter((x) => !isTest(x)), tests = t.scripts.length - main.length;
+        linesOut.push(`- code it may run: ${main.slice(0, 8).join(", ")}${main.length > 8 ? `, and ${main.length - 8} more` : ""}${tests ? ` (plus ${tests} test files)` : ""}`);
+      }
       if (t.mentions.length) linesOut.push(`- points to: ${t.mentions.map((n) => "/" + n).join(", ")}`);
       if (mentionedBy[t.name]) linesOut.push(`- pointed to by: ${mentionedBy[t.name].map((n) => "/" + n).join(", ")}`);
       if (t.source) linesOut.push(`- from: ${t.source}`);
