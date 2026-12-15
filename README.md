@@ -17,7 +17,7 @@ Type `skills` (no arguments) for the interactive menu:
                                      ✎ blank template: write it yourself
       <a skill>                      explain it, edit instructions, change description, rename,
                                      move, duplicate, use/stop in this project, show in Finder, delete
-  Ask about my skills                Claude Code answers with the ask-skills skill
+  Ask about a skill                  Claude Code answers with the ask-skills skill
   Re-link this project               after a clone, new worktree or new machine
   Exit
 
@@ -72,7 +72,7 @@ Imported skills are from the internet: read any scripts in them before using the
 
 ## Asking about skills (ask-skills)
 
-`ask-skills` is the explainer for this whole library, like `ask-matt` is for Matt's skills.
+`ask-skills` is the explainer for this whole library.
 Ask it which skill fits a task, how a skill works step by step, what it runs, what's new,
 or how skills chain together.
 
@@ -82,7 +82,7 @@ or how skills chain together.
   move, delete) and whenever it opens, so a new skill is in the map at once. Never edit it.
 - It reads a skill's own `SKILL.md` before saying anything about it: the map is only for finding.
 - `ask-skills/FLOWS.md` keeps flows you want to remember; it adds one only when you agree.
-- From the menu: **Ask about my skills**, a skill's **Explain it**, or say yes to
+- From the menu: **Ask about a skill**, a skill's **Explain it**, or say yes to
   "Have Claude Code explain …?" after importing or creating with an agent. These open
   Claude Code in the library.
 - In a project: add `ask-skills` to it, then type `/ask-skills` or just ask "which skill …?".

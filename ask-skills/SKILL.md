@@ -9,6 +9,17 @@ The user has many skills and does not remember them all. This skill answers ques
 about them, from the library's own files, so the answer is right for the skills as they
 are today.
 
+## First: is the map current?
+
+The catalog's first lines say how many skills it holds. Glob `<library>/**/SKILL.md`
+(outside `.git`, `bin`, `projects`). If a skill folder is missing from the catalog, or a
+catalog entry has no folder, the map is out of date: run `<library>/bin/skills catalog`
+(it only rewrites `CATALOG.md`), then read it again. If you cannot run it, read the
+folders directly and tell the user the map was out of date.
+
+If the catalog starts with an "Out of date" section, mention it when it touches the answer
+(a flow that names a deleted skill, say).
+
 ## Where things are
 
 - `CATALOG.md` (in this skill's folder) is a map of the whole library: every skill with
@@ -67,10 +78,10 @@ For a large library, give the folders and counts first and offer to go into one.
 
 ### "How do these fit together?" / "What's the flow for …?"
 
-1. Look in `FLOWS.md` for a saved flow that fits.
-2. Look for a router skill from the same source (one whose job is mapping other skills,
-   such as `ask-matt` for the mattpocock skills). If there is one, read it and follow it:
-   its author's map beats one you assemble.
+1. Look in `FLOWS.md` for a flow that fits, and read each step's `SKILL.md` before relying
+   on it.
+2. Otherwise look for a skill from the same source whose job is mapping its sibling skills
+   (a router); if there is one, read it and follow it.
 3. Otherwise build the path from what the skills say about each other ("points to"), and
    read each step's `SKILL.md`. Present it as numbered steps, each with the skill, when to
    move on, and what it hands to the next.
@@ -91,5 +102,3 @@ Read both. Say what each is for, where they overlap, and which to use when, in a
 - Never edit another skill, `CATALOG.md`, or anything in the library's `bin/` or `projects/`.
   Only `FLOWS.md`, and only when the user agrees to save a flow.
 - Never add a skill to a project or run a skill's scripts while explaining it, unless asked.
-- If a skill folder exists in the library but is not in the catalog, say the catalog is out
-  of date and that `skills catalog` rewrites it; then read the folder directly.

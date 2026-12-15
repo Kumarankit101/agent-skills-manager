@@ -379,6 +379,8 @@ function header(proj) {
     `${bold(gradient("agent-skills"))}  ${ink.dim("your skills, any project, never committed")}`,
     stats,
     ...(proj && PINFO.inside ? [`${ink.warn("▲")} ${ink.soft(`You are in ${path.basename(PINFO.inside)}, a folder inside this git repo:`)}`, `  ${ink.soft("skills are linked at the repo's top folder.")}`] : []),
+    ...(() => { const st = staleFlows(new Set(items.map((t) => t.name)));
+      return st.length ? [`${ink.warn("▲")} ${ink.soft(`ask-skills flows name missing skills: ${st.join(", ")}`)}`, `  ${ink.dim("edit ask-skills/FLOWS.md (Manage → ask-skills → Show in Finder)")}`] : []; })(),
     ...dups.map((l) => `${ink.warn("▲")} ${ink.soft(`${l.length} skills are named ${l[0].name}:`)} ${ink.dim(l.map((t) => where(t.dir)).join(", "))}`),
   ], { color: ink.accent }).join("\n") + "\n\n");
 }
@@ -829,6 +831,17 @@ function missingDeps(names, all, have, deep = true) {
 // how it is invoked, its files, where it came from, the skills it points to, and the
 // projects that use it. Rewritten on every change, so it is never out of date.
 const EXPLAINER = "ask-skills";
+// Slash commands of the agents themselves, not skills: a flow may name them.
+const BUILTIN = new Set(["clear", "compact", "exit", "quit", "help", "init", "model", "config", "resume", "review", "memory", "cost", "permissions", "agents", "hooks", "mcp", "login", "logout", "status", "plan"]);
+// Skills that FLOWS.md names (as /name) but the library no longer has.
+function staleFlows(names = new Set(library().map((t) => t.name))) {
+  const home = library().find((t) => t.name === EXPLAINER);
+  if (!home) return [];
+  let text = "";
+  try { text = fs.readFileSync(path.join(home.dir, "FLOWS.md"), "utf8"); } catch { return []; }
+  const used = [...text.matchAll(/(?:^|[\s`(*"'])\/([a-z0-9][a-z0-9-]*)/g)].map((m) => m[1]);
+  return [...new Set(used)].filter((n) => !names.has(n) && !BUILTIN.has(n));
+}
 function writeCatalog() {
   const items = library();
   const home = items.find((t) => t.name === EXPLAINER);
@@ -869,9 +882,11 @@ function writeCatalog() {
   });
   const mentionedBy = {};
   info.forEach((t) => t.mentions.forEach((n) => (mentionedBy[n] = [...(mentionedBy[n] || []), t.name])));
+  const stale = staleFlows(names);
   const linesOut = [
     "# Skill catalog",
     "",
+    ...(stale.length ? ["## Out of date", "", `FLOWS.md names skills that are not in the library: ${stale.map((n) => "/" + n).join(", ")}. Those flow steps need another skill or rewording.`, ""] : []),
     `Written by the \`skills\` tool. Do not edit: it is rewritten whenever the library changes.`,
     `Library: ${LIB}  ·  ${info.length} skills  ·  updated ${new Date().toLocaleDateString("en-CA")}`,
     "Each skill is at <library>/<path>/SKILL.md. Read it before saying what the skill does: this is a summary.",
@@ -994,6 +1009,12 @@ async function manageSkill(name, proj) {
       fs.renameSync(dir, path.join(path.dirname(dir), n));
       setFrontmatter(path.join(path.dirname(dir), n, "SKILL.md"), "name", n);
       const missed = lists.filter((l) => !updateProject(l, (ns) => ns.map((x) => (x === name ? n : x)))).map((l) => l.proj);
+      const flows = skillDir(EXPLAINER) && path.join(skillDir(EXPLAINER), "FLOWS.md");
+      if (flows && fs.existsSync(flows)) {
+        const t0 = fs.readFileSync(flows, "utf8");
+        const t1 = t0.replace(new RegExp(`(^|[\\s\`(*"'])/${name}(?![a-z0-9-])`, "g"), `$1/${n}`);
+        if (t1 !== t0) { fs.writeFileSync(flows, t1); out.write(`${RAIL}  ${ink.dim("Updated in ask-skills/FLOWS.md")}\n`); }
+      }
       saveHistory(`${name}: renamed to ${n}`);
       out.write(`${ink.ok("✔")}  ${ink.soft(`Renamed to ${n}`)}${lists.length ? ink.dim(` · re-linked in ${lists.length - missed.length} project(s)`) : ""}\n`);
       if (missed.length) out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft(`Run skills → Re-link inside: ${missed.join(", ")}`)}\n`);
@@ -1035,6 +1056,8 @@ async function manageSkill(name, proj) {
 
     if (v === "delete") {
       if (lists.length) out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft(`It is used in ${lists.map((l) => l.proj).join(", ")}; it will be removed there too.`)}\n`);
+      if (staleFlows(new Set(library().map((t) => t.name).filter((x) => x !== name))).includes(name))
+        out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft(`A flow in ask-skills/FLOWS.md uses /${name}; it will be marked out of date.`)}\n`);
       if (!(await confirm(`Delete ${name}?`, false))) continue;
       const missed = lists.filter((l) => !updateProject(l, (ns) => ns.filter((x) => x !== name))).map((l) => l.proj);
       fs.rmSync(dir, { recursive: true, force: true });
@@ -1059,7 +1082,7 @@ async function main() {
     const options = [
       proj && { icon: "◉", label: "Choose skills for this project", value: "choose" },
       { icon: "☰", label: "Manage my library", value: "manage", hint: "create, edit, move, rename, delete" },
-      { icon: "?", label: "Ask about my skills", value: "ask", hint: "which one to use, how one works" },
+      { icon: "?", label: "Ask about a skill", value: "ask", hint: "which one to use, how one works" },
       proj && { icon: "↻", label: "Re-link this project", value: "sync", hint: "after a clone, new worktree or new machine" },
       proj && PINFO.inside && { icon: "⌂", label: `Make ${path.basename(PINFO.inside)} its own project`, value: "own", hint: `skills only in this folder, not all of ${proj}` },
       proj && PINFO.sub && { icon: "⌂", label: `Use the whole repo ${path.basename(PINFO.top)} instead`, value: "unown", hint: `${proj} stops being its own project` },

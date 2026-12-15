@@ -181,6 +181,8 @@ sync() {
   # Leave no empty folder behind.
   for t in "${TARGETS[@]}"; do rmdir "$t" 2>/dev/null || true; done
   rmdir .agents .claude 2>/dev/null || true
+  # Keep the ask-skills map current (it also lists which projects use each skill).
+  node "$(dirname "$(realpath "$0")")/skills-ui.mjs" --catalog >/dev/null 2>&1 || true
   echo "$PROJ: $linked personal skill(s) linked for Claude (.claude/skills) and other agents (.agents/skills)$([ $skipped -gt 0 ] && echo ", $skipped skipped")"
   return 0
 }
