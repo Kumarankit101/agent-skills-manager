@@ -8,7 +8,7 @@ Each skill is at <library>/<path>/SKILL.md. Read it before saying what the skill
 
 ### ask-skills
 
-Explains the skills in the user's personal skill library (~/agent-skills). Which skill fits a task, how a given skill works step by step, what a skill will do or run, what skills they have or added lately, and how skills chain into a flow. Use this whenever the user asks which skill to use, what a skill does, how it works, what it needs, whether it is safe, what skills exist, or says "explain this skill", "ask skills" or "which one should I use", even about a skill not active in this project.
+Explains the skills in the user's personal skill library (~/agent-skills) and adds them to a project. Which skill fits a task, how a given skill works step by step, what a skill will do or run, what skills they have or added lately, how skills chain into a flow, and turning skills on or off in this project. Use this whenever the user asks which skill to use, what a skill does, how it works, whether it is safe, what skills exist, or to add, use, enable or remove a skill here, or says "explain this skill", "ask skills" or "which one should I use", even about a skill not active in this project.
 
 - path: ask-skills/SKILL.md
 - invoked: by the agent when the task matches the description, or /ask-skills
