@@ -21,6 +21,9 @@ Type `skills` (no arguments) for the interactive menu:
   Exit
 
 Esc goes back one step from anywhere, including while typing.
+In a skill checklist, the whole description of the skill under the cursor is shown below the list; press v (or →) to read its full SKILL.md before choosing or importing it.
+
+A GitHub import clones the repo into a temporary folder, copies only the skills you pick, and deletes the clone when it finishes, even if you go back or it fails. Each imported skill keeps a SOURCE.md with the link and commit it came from.
 ```
 
 The same, without the menu (for scripts):

@@ -213,16 +213,48 @@ async function choose(question, options) {
   return v;
 }
 
+// Read a skill's whole SKILL.md, scrolling. Any of esc, q, v or enter goes back.
+async function view(t) {
+  let text;
+  try { text = fs.readFileSync(path.join(t.dir, "SKILL.md"), "utf8"); } catch { text = "(cannot read SKILL.md)"; }
+  const width = Math.min(COLS() - 8, 96);
+  const lines = text.split("\n").flatMap((l) => (l.trim() ? wrap(l.replace(/\t/g, "  "), width, Infinity).map((w, k) => (k ? "  " : "") + w) : [""]));
+  const room = Math.max(5, (out.rows || 24) - 7);
+  let top = 0;
+  const last = Math.max(0, lines.length - room);
+  const render = () => draw([
+    `${ink.accent("◆")}  ${bold(t.name)}  ${ink.dim(path.relative(LIB, t.dir).startsWith("..") ? "SKILL.md" : `~/agent-skills/${path.relative(LIB, t.dir)}/SKILL.md`)}`,
+    RAIL,
+    ...lines.slice(top, top + room).map((l) => `${RAIL}  ${/^#/.test(l) ? bold(ink.accent2(l)) : l === "---" ? ink.faint(l) : ink.soft(l)}`),
+    RAIL + ink.dim(`   lines ${top + 1}–${Math.min(top + room, lines.length)} of ${lines.length}`),
+    keyhints([["↑↓", "scroll"], ["space", "page"], ["g/G", "top/end"], ["esc", "back"]]),
+  ]);
+  render();
+  await keys((k, str) => {
+    if (k === "up" || k === "k") top = Math.max(0, top - 1);
+    else if (k === "down" || k === "j") top = Math.min(last, top + 1);
+    else if (k === "space" || k === "pagedown" || str === " ") top = Math.min(last, top + room - 1);
+    else if (k === "pageup" || k === "b") top = Math.max(0, top - room + 1);
+    else if (str === "g") top = 0;
+    else if (str === "G") top = last;
+    else if (["escape", "q", "v", "return", "enter", "left"].includes(k)) return true;
+    render();
+  });
+}
+
 async function pick(question, items, preset) {
   const on = new Set(preset);
   const real = items.filter((t) => !t.header);
   let i = step(items, -1, 1), top = 0;
-  const room = Math.max(4, (out.rows || 24) - 12);
   const nameW = Math.min(30, Math.max(...real.map((t) => t.name.length)) + 2);
   const render = () => {
+    const descW = Math.max(10, COLS() - nameW - 12);
+    const width = Math.min(COLS() - 10, 80);
+    // The whole description of the current skill. Its height is fixed (the longest one) so the list doesn't jump.
+    const tall = Math.min(14, Math.max(2, ...real.map((t) => wrap(t.desc, width, Infinity).length)));
+    const room = Math.max(4, (out.rows || 24) - 10 - tall);
     if (i < top) top = Math.max(0, i - 1);
     if (i >= top + room) top = i - room + 1;
-    const descW = Math.max(10, COLS() - nameW - 12);
     const rows = items.slice(top, top + room).map((t, k) => {
       if (t.header) return HEADING(t.label);
       const at = top + k === i, sel = on.has(t.name);
@@ -231,7 +263,7 @@ async function pick(question, items, preset) {
       return `${RAIL} ${at ? ink.accent("❯") : " "} ${box}  ${name}${ink.faint(fit(t.desc, descW))}`;
     });
     const cur = items[i];
-    const detail = wrap(cur.desc, Math.min(COLS() - 10, 80), 2);
+    const detail = wrap(cur.desc, width, tall);
     const more = items.length > room ? ink.dim(`   ${top + 1}–${Math.min(top + room, items.length)} of ${items.length}`) : "";
     draw([
       Q(question),
@@ -240,23 +272,29 @@ async function pick(question, items, preset) {
       RAIL + more,
       `${RAIL}  ${ink.accent("▍")} ${bold(cur.name)}`,
       ...detail.map((d) => `${RAIL}  ${ink.accent("▍")} ${ink.soft(d)}`),
-      ...(detail.length < 2 ? [`${RAIL}`] : []),
+      ...Array(tall - detail.length).fill(RAIL),
       RAIL,
       `${RAIL}  ${ink.ok(String(on.size))} ${ink.dim(`of ${real.length} selected`)}`,
-      keyhints([["↑↓", "move"], ["space", "select"], ["a", "all"], ["n", "none"], ["enter", "confirm"], ["esc", "back"]]),
+      keyhints([["↑↓", "move"], ["space", "select"], ["v", "read SKILL.md"], ["a", "all"], ["n", "none"], ["enter", "confirm"], ["esc", "back"]]),
     ]);
   };
-  render();
-  const v = await keys((k, str) => {
-    if (k === "up" || k === "k") i = step(items, i, -1);
-    else if (k === "down" || k === "j") i = step(items, i, 1);
-    else if (k === "space" || str === " ") { const n = items[i].name; on.has(n) ? on.delete(n) : on.add(n); }
-    else if (k === "a") real.forEach((t) => on.add(t.name));
-    else if (k === "n") on.clear();
-    else if (k === "return" || k === "enter") return real.map((t) => t.name).filter((n) => on.has(n));
-    else if (k === "escape" || k === "q") return null;
+  let v;
+  for (;;) {
     render();
-  });
+    v = await keys((k, str) => {
+      if (k === "up" || k === "k") i = step(items, i, -1);
+      else if (k === "down" || k === "j") i = step(items, i, 1);
+      else if (k === "space" || str === " ") { const n = items[i].name; on.has(n) ? on.delete(n) : on.add(n); }
+      else if (k === "v" || k === "right") { if (items[i].dir) return { view: items[i] }; }
+      else if (k === "a") real.forEach((t) => on.add(t.name));
+      else if (k === "n") on.clear();
+      else if (k === "return" || k === "enter") return real.map((t) => t.name).filter((n) => on.has(n));
+      else if (k === "escape" || k === "q") return null;
+      render();
+    });
+    if (v && v.view) { await view(v.view); continue; }
+    break;
+  }
   settle([DONE(question, v === null ? "back" : v.length ? `${v.length} selected` : "none")]);
   return v;
 }
@@ -701,7 +739,7 @@ async function manageSkill(name, proj) {
     const files = fs.readdirSync(dir, { recursive: true }).filter((f) => fs.statSync(path.join(dir, f)).isFile()).length;
     const width = Math.min(COLS() - 2, 76);
     out.write("\n" + box([
-      ...wrap(t.desc, width - 6, 4).map((l) => ink.soft(l)),
+      ...wrap(t.desc, width - 6, 14).map((l) => ink.soft(l)),
       "",
       `${ink.dim("folder  ")}${ink.soft(where(dir))}`,
       `${ink.dim("used in ")}${lists.length ? lists.map((l) => ink.accent2(l.proj)).join(ink.dim(", ")) : ink.dim("no project")}`,
