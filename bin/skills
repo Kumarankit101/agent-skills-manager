@@ -9,6 +9,7 @@
 #   skills where             show the library, the project's list and the link folders
 #   skills own               make this folder its own project, even inside a git repository
 #   skills unown             undo that: the folder is part of its repository again
+#   skills catalog           rewrite the library map that the ask-skills skill reads
 #
 # A project is the git repository you are in or, outside git, the folder you are in.
 # A folder inside a repository is its own project only after `skills own` there.
@@ -24,7 +25,9 @@ TARGETS=(".claude/skills" ".agents/skills")
 if [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ] && command -v node >/dev/null; then
   exec node "$(dirname "$(realpath "$0")")/skills-ui.mjs"
 fi
-case "${1:-help}" in add|remove|rm|set|selected|sync|list|ls|where|info|own|unown) ;; *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
+# The map of the library that the ask-skills skill reads (rewritten by the menu on every change).
+if [ "${1:-}" = catalog ]; then exec node "$(dirname "$(realpath "$0")")/skills-ui.mjs" --catalog; fi
+case "${1:-help}" in add|remove|rm|set|selected|sync|list|ls|where|info|own|unown) ;; *) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
 
 # ---- Which project is this? ----
 GIT=0; TOP=""; SUB=""
@@ -92,7 +95,8 @@ if [ -n "$BLOCKED" ]; then
 fi
 
 mkdir -p "$LIB/projects"
-touch "$MANIFEST"
+# Only commands that change the project create its list; looking (list, where, selected) does not.
+case "${1:-}" in add|remove|rm|set|sync|own|unown) touch "$MANIFEST" ;; esac
 cd "$ROOT"
 
 # Remember where the project lives, so renaming or deleting a skill in the library
@@ -103,7 +107,7 @@ remember_path() {
   rm -f "$MANIFEST.tmp"
 }
 
-names() { grep -v '^[[:space:]]*#' "$MANIFEST" | sed 's/[[:space:]]//g' | grep -v '^$' || true; }
+names() { [ -f "$MANIFEST" ] || return 0; grep -v '^[[:space:]]*#' "$MANIFEST" | sed 's/[[:space:]]//g' | grep -v '^$' || true; }
 
 # Every skill folder in the library, at any depth (folders only organise the library;
 # a skill is known by its folder's name). A SKILL.md inside a skill (an example in its
@@ -236,5 +240,5 @@ case "$cmd" in
     echo "links in:  $ROOT/${TARGETS[0]}  and  $ROOT/${TARGETS[1]}"
     if [ "$GIT" = 1 ]; then echo "hidden by: $EXCLUDE"; else echo "hidden by: (not a git project: nothing can commit the links)"; fi ;;
   *)
-    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;  # not reached: help is handled at the top
+    sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' ;;  # not reached: help is handled at the top
 esac

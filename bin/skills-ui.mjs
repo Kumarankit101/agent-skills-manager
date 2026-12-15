@@ -695,7 +695,88 @@ function updateProject(list, fn) {
 }
 
 // Keep a history of the library, so a deleted or changed skill can be brought back.
+
+// ---------- catalog ----------
+// A map of the whole library for the ask-skills skill: every skill with its description,
+// how it is invoked, its files, where it came from, the skills it points to, and the
+// projects that use it. Rewritten on every change, so it is never out of date.
+const EXPLAINER = "ask-skills";
+function writeCatalog() {
+  const items = library();
+  const home = items.find((t) => t.name === EXPLAINER);
+  if (!home) return;
+  const names = new Set(items.map((t) => t.name));
+  // When each SKILL.md first appeared in the library's history.
+  const added = {};
+  const log = spawnSync("git", ["-C", LIB, "log", "--reverse", "--diff-filter=A", "--format=@%ad", "--date=short", "--name-only", "--", "*SKILL.md", "SKILL.md"], { encoding: "utf8" });
+  let day = "";
+  for (const l of (log.stdout || "").split("\n")) {
+    if (l.startsWith("@")) day = l.slice(1);
+    else if (l.trim()) { const d = path.join(LIB, path.dirname(l.trim())); if (!added[d]) added[d] = day; }
+  }
+  const lists = projectLists();
+  const files = (dir) => {
+    const outF = [];
+    const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      if (e.name.startsWith(".") || e.name === "node_modules") continue;
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p); else outF.push(path.relative(dir, p));
+    } };
+    try { walk(dir); } catch {}
+    return outF.filter((f) => f !== "SKILL.md" && f !== "SOURCE.md").sort();
+  };
+  const info = items.map((t) => {
+    const text = fs.readFileSync(path.join(t.dir, "SKILL.md"), "utf8");
+    const fm = (text.match(/^---\n([\s\S]*?)\n---/) || [, ""])[1];
+    const manual = /^disable-model-invocation:\s*true\s*$/m.test(fm);
+    const body = text.slice(fm.length);
+    const mentions = [...new Set([...body.matchAll(/(?:^|[\s`(*"'])\/([a-z0-9][a-z0-9-]*)/g)].map((m) => m[1]))]
+      .filter((n) => n !== t.name && names.has(n));
+    let source = "";
+    try {
+      const m = fs.readFileSync(path.join(t.dir, "SOURCE.md"), "utf8").match(/(https:\/\/github\.com\/\S+) at commit (\w+) on ([\d-]+)/);
+      if (m) source = `${m[1]} (commit ${m[2]}, imported ${m[3]})`;
+    } catch {}
+    const f = files(t.dir);
+    return { ...t, manual, mentions, source, files: f, scripts: f.filter((x) => /\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl)$/.test(x)),
+      used: lists.filter((l) => l.names.includes(t.name)).map((l) => l.proj), added: added[t.dir] || new Date().toLocaleDateString("en-CA") };
+  });
+  const mentionedBy = {};
+  info.forEach((t) => t.mentions.forEach((n) => (mentionedBy[n] = [...(mentionedBy[n] || []), t.name])));
+  const linesOut = [
+    "# Skill catalog",
+    "",
+    `Written by the \`skills\` tool. Do not edit: it is rewritten whenever the library changes.`,
+    `Library: ${LIB}  ·  ${info.length} skills  ·  updated ${new Date().toLocaleDateString("en-CA")}`,
+    "Each skill is at <library>/<path>/SKILL.md. Read it before saying what the skill does: this is a summary.",
+    "",
+  ];
+  for (const g of [...new Set(info.map((t) => t.group))]) {
+    linesOut.push(`## ${g ? `${g}/` : "top level"}`, "");
+    for (const t of info.filter((x) => x.group === g)) {
+      linesOut.push(`### ${t.name}`, "", t.desc, "");
+      linesOut.push(`- path: ${path.relative(LIB, t.dir)}/SKILL.md`);
+      linesOut.push(`- invoked: ${t.manual ? `only when the user types /${t.name}` : "by the agent when the task matches the description, or /" + t.name}`);
+      if (t.files.length) linesOut.push(`- files: ${t.files.slice(0, 12).join(", ")}${t.files.length > 12 ? `, and ${t.files.length - 12} more` : ""}`);
+      if (t.scripts.length) linesOut.push(`- runs scripts: ${t.scripts.join(", ")}`);
+      if (t.mentions.length) linesOut.push(`- points to: ${t.mentions.map((n) => "/" + n).join(", ")}`);
+      if (mentionedBy[t.name]) linesOut.push(`- pointed to by: ${mentionedBy[t.name].map((n) => "/" + n).join(", ")}`);
+      if (t.source) linesOut.push(`- from: ${t.source}`);
+      if (t.added) linesOut.push(`- added: ${t.added}`);
+      linesOut.push(`- used in projects: ${t.used.length ? t.used.join(", ") : "none"}`, "");
+    }
+  }
+  const file = path.join(home.dir, "CATALOG.md");
+  const next = linesOut.join("\n");
+  let prev = "";
+  try { prev = fs.readFileSync(file, "utf8"); } catch {}
+  // Ignore the date line, so an unchanged library doesn't rewrite the file.
+  const same = (a) => a.replace(/  ·  updated [\d-]+/, "");
+  if (same(prev) !== same(next)) fs.writeFileSync(file, next);
+}
+
 function saveHistory(message) {
+  try { writeCatalog(); } catch {}
   if (!fs.existsSync(path.join(LIB, ".git"))) return;
   spawnSync("git", ["-C", LIB, "add", "-A"]);
   spawnSync("git", ["-C", LIB, "-c", "commit.gpgsign=false", "commit", "-q", "-m", message]);
@@ -843,6 +924,7 @@ function bye() { out.write(`\n${ink.dim("  bye")} ${ink.accent("✦")}\n\n`); }
 
 // ---------- main ----------
 async function main() {
+  try { writeCatalog(); } catch {} // picks up skills changed by hand
   let proj = project();
   header(proj);
   for (;;) {
@@ -882,4 +964,8 @@ async function main() {
   bye();
 }
 
+if (process.argv[2] === "--catalog") {
+  writeCatalog();
+  process.exit(0);
+}
 main().catch((e) => { out.write("\x1b[?25h"); console.error(e); process.exit(1); });
