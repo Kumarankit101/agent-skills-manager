@@ -54,13 +54,17 @@ function git(...args) {
   const r = spawnSync("git", args, { encoding: "utf8" });
   return r.status === 0 ? r.stdout.trim() : null;
 }
-// This folder as the `skills` command sees it: { name, root, main, git, blocked }.
+// This folder as the `skills` command sees it: { name, root, main, git, blocked, top, sub, cwd }.
 let PINFO = null;
 function project() {
   const r = spawnSync(CLI, ["info"], { encoding: "utf8" });
   if (r.status !== 0) return null;
   PINFO = Object.fromEntries(r.stdout.split("\n").filter(Boolean).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
   PINFO.git = PINFO.git === "1";
+  PINFO.sub = PINFO.sub === "1"; // a folder inside a git repo that is its own project
+  // In a subfolder of a repo that counts as the whole repo (it could be its own project).
+  let here = PINFO.cwd; try { here = fs.realpathSync(PINFO.cwd); } catch {}
+  PINFO.inside = PINFO.git && !PINFO.sub && PINFO.top && here !== PINFO.top ? here : null;
   return PINFO.blocked ? null : PINFO.name;
 }
 const isHere = (list) => list.path && PINFO && list.path === PINFO.main;
@@ -352,7 +356,7 @@ function header(proj) {
   const items = library();
   const used = proj ? selected().length : 0;
   const stats = [
-    proj ? `${ink.dim("project")} ${bold(ink.accent2(proj))}${PINFO.git ? "" : ink.dim(" (folder, not git)")}`
+    proj ? `${ink.dim("project")} ${bold(ink.accent2(proj))}${!PINFO.git ? ink.dim(" (folder, not git)") : PINFO.sub ? ink.dim(` (folder in git repo ${path.basename(PINFO.top)})`) : ""}`
       : PINFO && PINFO.blocked ? ink.dim(`${PINFO.main.replace(os.homedir(), "~")} is ${PINFO.blocked.split(":")[0]}, not a project`)
       : ink.dim("not a project"),
     `${ink.dim("library")} ${ink.soft(String(items.length))} ${ink.dim(items.length === 1 ? "skill" : "skills")}`,
@@ -364,6 +368,7 @@ function header(proj) {
   out.write("\n" + box([
     `${bold(gradient("agent-skills"))}  ${ink.dim("your skills, any project, never committed")}`,
     stats,
+    ...(proj && PINFO.inside ? [`${ink.warn("▲")} ${ink.soft(`You are in ${path.basename(PINFO.inside)}, a folder inside this git repo:`)}`, `  ${ink.soft("skills are linked at the repo's top folder.")}`] : []),
     ...dups.map((l) => `${ink.warn("▲")} ${ink.soft(`${l.length} skills are named ${l[0].name}:`)} ${ink.dim(l.map((t) => where(t.dir)).join(", "))}`),
   ], { color: ink.accent }).join("\n") + "\n\n");
 }
@@ -838,19 +843,35 @@ function bye() { out.write(`\n${ink.dim("  bye")} ${ink.accent("✦")}\n\n`); }
 
 // ---------- main ----------
 async function main() {
-  const proj = project();
+  let proj = project();
   header(proj);
   for (;;) {
     const options = [
       proj && { icon: "◉", label: "Choose skills for this project", value: "choose" },
       { icon: "☰", label: "Manage my library", value: "manage", hint: "create, edit, move, rename, delete" },
       proj && { icon: "↻", label: "Re-link this project", value: "sync", hint: "after a clone, new worktree or new machine" },
+      proj && PINFO.inside && { icon: "⌂", label: `Make ${path.basename(PINFO.inside)} its own project`, value: "own", hint: `skills only in this folder, not all of ${proj}` },
+      proj && PINFO.sub && { icon: "⌂", label: `Use the whole repo ${path.basename(PINFO.top)} instead`, value: "unown", hint: `${proj} stops being its own project` },
       { icon: "✕", label: "Exit", value: "exit" },
     ].filter(Boolean);
     const v = await choose("What do you want to do?", options);
     if (v === null || v === "exit") break;
     if (v === "choose") await chooseForProject(proj);
     if (v === "manage") await manageLibrary(proj);
+    if (v === "own" || v === "unown") {
+      if (v === "unown") {
+        const n = selected().length;
+        if (n) out.write(`${RAIL}  ${ink.warn("▲")} ${ink.soft(`The ${n} skill${n > 1 ? "s" : ""} linked in ${proj} will be unlinked there.`)}\n`);
+        if (!(await confirm(`Use the whole repo ${path.basename(PINFO.top)} instead of ${proj}?`, false))) { out.write("\n"); continue; }
+      }
+      const r = run([v]);
+      if (r.ok) {
+        proj = project();
+        out.write(`${ink.ok("✔")}  ${ink.soft(`Now the project is ${proj}`)} ${ink.dim(`(${PINFO.main.replace(os.homedir(), "~")})`)}\n`);
+        header(proj);
+        continue;
+      }
+    }
     if (v === "sync") {
       const r = run(["sync"]);
       if (r.ok) out.write(`${ink.ok("✔")}  ${ink.soft("Re-linked")} ${ink.dim(r.summary ? r.summary.replace(/ for Claude.*/, "") : "")}\n`);

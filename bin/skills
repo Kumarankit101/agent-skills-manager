@@ -7,8 +7,11 @@
 #   skills remove <name>...  stop using them here
 #   skills sync              make this project match its list (after a clone, a new worktree, a new machine)
 #   skills where             show the library, the project's list and the link folders
+#   skills own               make this folder its own project, even inside a git repository
+#   skills unown             undo that: the folder is part of its repository again
 #
 # A project is the git repository you are in or, outside git, the folder you are in.
+# A folder inside a repository is its own project only after `skills own` there.
 # Nothing it creates is ever committed: in a git project the links are listed in
 # .git/info/exclude, which lives inside .git and is never shared. The list of skills a
 # project uses is kept in the library (projects/<name>.txt), not in the project.
@@ -21,10 +24,10 @@ TARGETS=(".claude/skills" ".agents/skills")
 if [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ] && command -v node >/dev/null; then
   exec node "$(dirname "$(realpath "$0")")/skills-ui.mjs"
 fi
-case "${1:-help}" in add|remove|rm|set|selected|sync|list|ls|where|info) ;; *) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
+case "${1:-help}" in add|remove|rm|set|selected|sync|list|ls|where|info|own|unown) ;; *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
 
 # ---- Which project is this? ----
-GIT=0
+GIT=0; TOP=""; SUB=""
 if TOP="$(git rev-parse --show-toplevel 2>/dev/null)"; then
   # A git repository: the project is the repository. ROOT is this checkout (a worktree
   # has its own); MAIN is the main checkout, which names the project.
@@ -33,9 +36,18 @@ if TOP="$(git rev-parse --show-toplevel 2>/dev/null)"; then
   COMMON="$(git rev-parse --path-format=absolute --git-common-dir)"
   MAIN="$(dirname "$COMMON")"
   EXCLUDE="$COMMON/info/exclude"
+  # A folder inside the repository can be its own project (`skills own`): this folder or
+  # the nearest parent below the repository's top that is one.
+  d="$(pwd -P)"
+  [ "${1:-}" = own ] && [ "$d" != "$TOP" ] && SUB="$d"
+  while [ -z "$SUB" ] && [ "$d" != "$TOP" ] && [ "$d" != "/" ]; do
+    if grep -qxF "# path: $d" "$LIB"/projects/*.txt 2>/dev/null; then SUB="$d"; fi
+    d="$(dirname "$d")"
+  done
+  if [ -n "$SUB" ]; then ROOT="$SUB"; MAIN="$SUB"; fi
 else
   # Not git: the nearest folder (this one or a parent) that is already a project, else this one.
-  ROOT="$PWD"; d="$PWD"
+  TOP=""; ROOT="$PWD"; d="$PWD"
   while [ "$d" != "/" ] && [ "$d" != "$HOME" ]; do
     if grep -qxF "# path: $d" "$LIB"/projects/*.txt 2>/dev/null; then ROOT="$d"; break; fi
     d="$(dirname "$d")"
@@ -71,6 +83,7 @@ MANIFEST="$(find_manifest)"
 if [ "${1:-}" = "info" ]; then
   # For the menu: one key=value per line.
   echo "name=$PROJ"; echo "root=$ROOT"; echo "main=$MAIN"; echo "git=$GIT"; echo "blocked=$BLOCKED"
+  echo "top=$TOP"; echo "sub=$([ -n "$SUB" ] && echo 1 || echo 0)"; echo "cwd=$PWD"
   exit 0
 fi
 if [ -n "$BLOCKED" ]; then
@@ -153,7 +166,7 @@ sync() {
       skipped=$((skipped + 1)); continue
     fi
     for t in "${TARGETS[@]}"; do
-      hide "/$t/$n"
+      hide "${ROOT#"$TOP"}/$t/$n"
       ln -sfn "$src" "$t/$n"
       if [ "$GIT" = 1 ] && ! git check-ignore -q "$t/$n"; then
         echo "  WARNING  $t/$n is NOT ignored by git here (a .gitignore rule overrides it). Do not commit it." >&2
@@ -195,6 +208,16 @@ case "$cmd" in
     names ;;
   sync)
     sync ;;
+  own)
+    # This folder becomes a project of its own (its list remembers this path).
+    sync ;;
+  unown)
+    [ -n "$SUB" ] || { echo "skills: $ROOT is not a folder project inside a repository" >&2; exit 1; }
+    grep '^# path: ' "$MANIFEST" > "$MANIFEST.tmp" || true
+    mv "$MANIFEST.tmp" "$MANIFEST"
+    sync
+    rm -f "$MANIFEST"
+    echo "$PROJ is part of $(basename "$TOP") again" ;;
   list|ls)
     echo "library: $LIB   project: $PROJ"
     found=0
@@ -213,5 +236,5 @@ case "$cmd" in
     echo "links in:  $ROOT/${TARGETS[0]}  and  $ROOT/${TARGETS[1]}"
     if [ "$GIT" = 1 ]; then echo "hidden by: $EXCLUDE"; else echo "hidden by: (not a git project: nothing can commit the links)"; fi ;;
   *)
-    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' ;;  # not reached: help is handled at the top
+    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;  # not reached: help is handled at the top
 esac

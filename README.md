@@ -35,12 +35,17 @@ skills add <name>...     use these skills in the current project
 skills remove <name>...  stop using them there
 skills sync              rebuild the links (after a clone, a new worktree or a new machine)
 skills where             show where everything is
+skills own               make this folder its own project, even inside a git repository
+skills unown             undo that: it is part of its repository again
 ```
 
 ## What counts as a project
 
 - Inside a git repository: the repository (from any subfolder). The links are hidden from
   git through `.git/info/exclude`, which is never committed.
+- A folder inside a git repository, once you choose "Make <folder> its own project" in the
+  menu (or run `skills own` there). Its links are in that folder, hidden from the repo's git
+  the same way. "Use the whole repo instead" undoes it.
 - Outside git: the folder you run it in, or a parent folder already set up as a project.
   Nothing can commit the links there; after a later `git init`, choose Re-link once.
 - Never: your home folder (links there would apply to every project), `/`, or this library.
